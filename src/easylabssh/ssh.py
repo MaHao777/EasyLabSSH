@@ -1,0 +1,143 @@
+import base64
+import hashlib
+import json
+import threading
+import time
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from pathlib import Path
+
+import paramiko
+
+
+class UnknownHost(paramiko.SSHException):
+    def __init__(self, hostname, key):
+        self.hostname = hostname
+        self.key = key
+        digest = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+        self.fingerprint = "SHA256:" + digest
+        super().__init__(f"{hostname} · {key.get_name()} · {self.fingerprint}")
+
+
+class AskHostPolicy(paramiko.MissingHostKeyPolicy):
+    def missing_host_key(self, client, hostname, key):
+        raise UnknownHost(hostname, key)
+
+
+def ps_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def remote_error(data):
+    detail = data.decode("utf-8", "replace").strip()
+    if detail.startswith("#< CLIXML"):
+        try:
+            root = ET.fromstring(detail.split("\n", 1)[1])
+            for entry in root:
+                if entry.get("S") == "Error" and entry.text:
+                    return entry.text.replace("_x000D__x000A_", "\n").strip()
+        except (IndexError, ET.ParseError):
+            pass
+    return detail[:3000]
+
+
+class Session:
+    def __init__(self, client, profile):
+        self.client = client
+        self.profile = profile
+        self._closed = threading.Event()
+        self.home = None
+
+    @classmethod
+    def connect(cls, profile, password, known_hosts):
+        client = paramiko.SSHClient()
+        client.load_system_host_keys()
+        for path in (Path.home() / ".ssh" / "known_hosts", known_hosts):
+            if path.is_file():
+                client.load_host_keys(str(path))
+        client.set_missing_host_key_policy(AskHostPolicy())
+        session = cls(client, profile)
+        try:
+            client.connect(profile.host, profile.port, username=profile.user,
+                           password=password or None, timeout=8, banner_timeout=8,
+                           auth_timeout=12, channel_timeout=10, allow_agent=not password,
+                           look_for_keys=not password)
+            client.get_transport().set_keepalive(20)
+            with session.sftp() as sftp:
+                session.home = sftp.normalize(".")
+            return session
+        except BaseException:
+            session.close()
+            raise
+
+    @property
+    def active(self):
+        transport = self.client.get_transport()
+        return not self._closed.is_set() and transport is not None and transport.is_active()
+
+    def _channel(self, timeout=12):
+        if not self.active:
+            raise ConnectionError("SSH 已断开，请重新连接。")
+        channel = self.client.get_transport().open_session(timeout=timeout)
+        channel.settimeout(timeout)
+        return channel
+
+    @contextmanager
+    def sftp(self):
+        with self._channel() as channel:
+            deadline = threading.Timer(12, channel.close)
+            deadline.daemon = True
+            deadline.start()
+            try:
+                channel.invoke_subsystem("sftp")
+                client = paramiko.SFTPClient(channel)
+            finally:
+                deadline.cancel()
+            with client:
+                yield client
+
+    def execute_powershell(self, source, timeout=25):
+        prefix = (
+            "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+        )
+        encoded = base64.b64encode((prefix + source).encode("utf-16-le")).decode()
+        command = "powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand " + encoded
+        if len(command) > 8000:
+            raise ValueError("远程查询命令超过 Windows OpenSSH 命令长度限制。")
+        output, errors = bytearray(), bytearray()
+        expires = time.monotonic() + timeout
+        with self._channel() as channel:
+            deadline = threading.Timer(timeout, channel.close)
+            deadline.daemon = True
+            deadline.start()
+            try:
+                channel.exec_command(command)
+                while True:
+                    if channel.recv_ready():
+                        output.extend(channel.recv(65536))
+                    if channel.recv_stderr_ready():
+                        errors.extend(channel.recv_stderr(65536))
+                    if len(output) + len(errors) > 8 * 1024 * 1024:
+                        raise RuntimeError("远程响应超过 8 MiB。")
+                    if channel.exit_status_ready() and not (channel.recv_ready() or channel.recv_stderr_ready()):
+                        code = channel.recv_exit_status()
+                        break
+                    if time.monotonic() >= expires:
+                        raise TimeoutError("远程命令超时。")
+                    time.sleep(0.02)
+            finally:
+                deadline.cancel()
+        if code == -1 and time.monotonic() >= expires:
+            raise TimeoutError("远程命令超时。")
+        if code:
+            detail = remote_error(errors)
+            raise RuntimeError(detail or f"远程命令失败（退出码 {code}）。")
+        return output.decode("utf-8-sig", "replace").strip()
+
+    def json(self, source, timeout=25):
+        return json.loads(self.execute_powershell(source, timeout))
+
+    def close(self):
+        self._closed.set()
+        self.client.close()
