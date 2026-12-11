@@ -16,7 +16,7 @@ def test_open_terminal_allocates_a_pty_and_loads_the_account_profile():
     wire = client.get_transport.return_value
     channel = wire.open_session.return_value
     session = Session(client, Profile(workdir="E:/模型 data/owner's run"))
-    session.home = "/C:/Users/lab_user"
+    session.home = "/C:/Users/alex"
 
     assert session.open_terminal(119, 35) is channel
 
@@ -35,7 +35,7 @@ def test_pty_rejected_closes_its_channel_without_closing_ssh():
     channel = client.get_transport.return_value.open_session.return_value
     channel.get_pty.side_effect = paramiko.SSHException("PTY refused")
     session = Session(client, Profile())
-    session.home = "/C:/Users/lab_user"
+    session.home = "/C:/Users/alex"
 
     with pytest.raises(RuntimeError, match="伪终端"):
         session.open_terminal(80, 24)

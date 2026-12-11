@@ -140,7 +140,7 @@ def test_login_saved_only_after_connection_and_managed_from_settings(app, tmp_pa
 @pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
 def test_saved_login_keeps_port_and_clears_cached_password_when_account_changes(app, tmp_path):
     store = ProfileStore(tmp_path)
-    legacy = Profile(port=2222, workdir="E:/Research")
+    legacy = Profile(user="alex", host="server.example", port=2222, workdir="E:/Research")
     store.save_logins([legacy], (legacy, "old password"))
     dialog = ConnectionDialog(store, legacy)
     dialog.commit()

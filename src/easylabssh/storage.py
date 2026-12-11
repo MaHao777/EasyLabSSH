@@ -12,10 +12,10 @@ from tempfile import NamedTemporaryFile
 
 @dataclass(frozen=True)
 class Profile:
-    name: str = "实验室服务器"
-    host: str = "10.40.26.233"
+    name: str = ""
+    host: str = ""
     port: int = 22
-    user: str = "lab_user"
+    user: str = ""
     workdir: str = ""
     bootstrap: str = ""
     conda: str = ""

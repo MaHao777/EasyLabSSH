@@ -225,19 +225,29 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--conda", metavar="PYTHON_VERSION")
     parser.add_argument("--gui", action="store_true")
-    parser.add_argument("--saved-login", action="store_true", help="Use the default lab account saved in EasyLabSSH")
+    parser.add_argument("--host", help="Windows OpenSSH host name or IP address")
+    parser.add_argument("--user", help="SSH account")
+    parser.add_argument("--port", type=int, help="SSH port (default 22 for a new connection)")
+    parser.add_argument("--saved-login", action="store_true", help="Use a matching saved EasyLabSSH login")
     args = parser.parse_args()
     store = ProfileStore()
     hosts = store.known_hosts
-    profile = Profile()
     if args.saved_login:
-        profile = next((entry for entry in store.load()
-                        if entry.credential_id == profile.credential_id), profile)
+        matches = [entry for entry in store.load()
+                   if (not args.host or entry.host.casefold() == args.host.casefold())
+                   and (not args.user or entry.user == args.user)
+                   and (args.port is None or entry.port == args.port)]
+        if len(matches) != 1:
+            parser.error("Select one saved login with --host, --user and optionally --port")
+        profile = matches[0]
         password = store.password(profile)
         if not password:
-            parser.error("No saved password for the default laboratory account")
+            parser.error("No password stored for this login")
     else:
-        password = getpass.getpass("Lab SSH password: ")
+        if not args.user or not args.host:
+            parser.error("Provide --host and --user, or use --saved-login")
+        profile = Profile(host=args.host, user=args.user, port=args.port if args.port is not None else 22)
+        password = getpass.getpass("SSH password: ")
     session = Session.connect(profile, password, hosts)
     workdir = posixpath.join(session.home, "EasyLabSSH-test-" + uuid4().hex[:10] + " 终端'测试")
     path = windows_path(workdir)

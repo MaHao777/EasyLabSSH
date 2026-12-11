@@ -5,7 +5,7 @@ VSVersionInfo(
     ),
     kids=[
         StringFileInfo([StringTable("040904B0", [
-            StringStruct("FileDescription", "EasyLabSSH Research Server Client"),
+            StringStruct("FileDescription", "EasyLabSSH Windows SSH Client"),
             StringStruct("FileVersion", "1.0.0"),
             StringStruct("InternalName", "EasyLabSSH"),
             StringStruct("OriginalFilename", "EasyLabSSH.exe"),

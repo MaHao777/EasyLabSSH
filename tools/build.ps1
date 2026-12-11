@@ -47,6 +47,8 @@ for package in ("PySide6-Essentials", "PySide6-Addons", "shiboken6", "paramiko",
         throw "Could not bundle third-party license notices."
     }
     Copy-Item -LiteralPath "README.md" -Destination "dist/EasyLabSSH/README.md"
+    New-Item -ItemType Directory -Path "dist/EasyLabSSH/docs/images" -Force | Out-Null
+    Copy-Item -LiteralPath "docs/images/tasks.png" -Destination "dist/EasyLabSSH/docs/images/tasks.png"
     $archive = "dist/EasyLabSSH-1.0.0-windows-x64.zip"
     Compress-Archive -Path "dist/EasyLabSSH" -DestinationPath $archive -CompressionLevel Optimal -Force
     $installedBytes = (Get-ChildItem -LiteralPath "dist/EasyLabSSH" -File -Recurse |

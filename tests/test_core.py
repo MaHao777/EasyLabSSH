@@ -15,12 +15,12 @@ from easylabssh.storage import Profile, ProfileStore
 @pytest.mark.parametrize(("value", "expected"), [
     ("E:\\Research\\数据", "/E:/Research/数据"),
     ("../Archive", "/C:/Users/Archive"),
-    ("~/项目", "/C:/Users/lab_user/项目"),
+    ("~/项目", "/C:/Users/alex/项目"),
     ("C:/../../", "/C:/"),
     ("/D:", "/D:/"),
 ])
 def test_windows_remote_paths(value, expected):
-    assert remote_path(value, "/C:/Users/lab_user") == expected
+    assert remote_path(value, "/C:/Users/alex") == expected
     assert windows_path(expected).startswith(expected[1:3] + "\\")
     assert remote_parent("/D:/") == "/D:/"
 

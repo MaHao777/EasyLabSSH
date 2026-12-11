@@ -1,1 +1,1 @@
-"""Standard-library LabConnect files copied to the SSH server."""
+"""EasyLabSSH agent scripts copied to the Windows SSH server."""
