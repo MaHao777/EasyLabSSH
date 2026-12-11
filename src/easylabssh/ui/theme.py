@@ -12,6 +12,11 @@ QLabel#brand { color: #f6f9fd; font-size: 21px; font-weight: 700; }
 QLabel#sidebarNote { color: #a5b5c8; }
 QLabel#connection { color: #52637a; padding: 5px 8px; }
 QFrame#panel { background: #ffffff; border: 1px solid #dbe2ea; border-radius: 8px; }
+QCheckBox { color: #52637a; background: #ffffff; padding: 3px 5px; border-radius: 4px; }
+QCheckBox:checked { color: #126b59; background: #eaf5f2; }
+QCheckBox:disabled { color: #8493a2; }
+QCheckBox::indicator:unchecked { background: #ffffff; border: 1px solid #8b9cad; border-radius: 3px; }
+QCheckBox::indicator:unchecked:hover { border-color: #126b59; }
 QPushButton {
     background: #ffffff; border: 1px solid #ccd7e1; border-radius: 5px;
     padding: 6px 11px; color: #26384d;
