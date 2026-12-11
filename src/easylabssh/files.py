@@ -1,12 +1,15 @@
 import os
 import posixpath
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from .paths import checked_name, remote_path, windows_path
+import paramiko
+
+from .paths import checked_name, remote_parent, remote_path, windows_path
 from .ssh import ps_literal
 
 
@@ -18,13 +21,15 @@ class Entry:
     size: int
     modified: float
     link: bool = False
+    hidden: bool | None = False  # None when Windows attributes could not be read.
 
 
 def local_entry(path):
     info = path.lstat()
-    link = bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-    link = link or stat.S_ISLNK(info.st_mode)
-    return Entry(path.name, str(path), stat.S_ISDIR(info.st_mode), info.st_size, info.st_mtime, link)
+    attributes = getattr(info, "st_file_attributes", 0)
+    link = bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT) or stat.S_ISLNK(info.st_mode)
+    hidden = bool(attributes & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM))
+    return Entry(path.name, str(path), stat.S_ISDIR(info.st_mode), info.st_size, info.st_mtime, link, hidden)
 
 
 def remote_entry(path, info):
@@ -95,11 +100,39 @@ class FileService:
             "ConvertTo-Json -InputObject $drives -Compress"
         )
 
+    def _remote_hidden_names(self, path):
+        try:
+            target = ps_literal(windows_path(path))
+            return set(self.session.json(
+                f"$names=@(Get-ChildItem -LiteralPath {target} -Force -Attributes Hidden,System | "
+                "ForEach-Object Name);ConvertTo-Json -InputObject $names -Compress"
+            ))
+        except (OSError, EOFError, RuntimeError, ValueError, paramiko.SSHException):
+            return None
+
+    def _remote_listing(self, path):
+        # Windows OpenSSH omits these attributes from SFTP. Use a separate SSH
+        # channel in parallel, only for browsing, never for recursive transfers.
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            lookup = worker.submit(self._remote_hidden_names, path)
+            with self.session.sftp() as sftp:
+                entries = scan_remote(sftp, path)
+            hidden = lookup.result()
+        if hidden is not None:
+            return [replace(e, hidden=True) if e.name in hidden else e for e in entries]
+
+        # SFTP can still work when PowerShell is unavailable.
+        root = remote_parent(path) == path
+        system_dirs = {"$recycle.bin", "system volume information"}
+        return [
+            replace(e, hidden=True if root and e.directory and e.name.casefold() in system_dirs else None)
+            for e in entries
+        ]
+
     def list(self, remote, path):
         if remote:
             path = self.resolve_remote(path)
-            with self.session.sftp() as sftp:
-                entries = scan_remote(sftp, path)
+            entries = self._remote_listing(path)
         else:
             path = str(Path(path).expanduser().resolve())
             entries = scan_local(path)

@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QDir, QMimeData, Qt, Signal
 from PySide6.QtGui import QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QProgressBar, QPushButton, QSplitter,
     QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -110,6 +110,11 @@ class Browser(QFrame):
         self.message = QLabel()
         self.message.setObjectName("muted")
         self.message.setWordWrap(True)
+        self._hidden_rows = []
+        self._attributes_incomplete = False
+        self.show_hidden = QCheckBox("显示隐藏文件")
+        self.show_hidden.setToolTip("显示具有 Windows 隐藏或系统属性的文件和文件夹")
+        self.show_hidden.toggled.connect(self._update_visibility)
         title = QLabel("服务器文件" if remote else "本地文件")
         title.setObjectName("section")
         self.up = QPushButton("上级")
@@ -145,7 +150,10 @@ class Browser(QFrame):
             QShortcut(QKeySequence("F2"), self.tree, self.rename)
             QShortcut(QKeySequence("Delete"), self.tree, self.delete)
         layout.addWidget(self.tree, 1)
-        layout.addWidget(self.message)
+        footer = QHBoxLayout()
+        footer.addWidget(self.message, 1)
+        footer.addWidget(self.show_hidden)
+        layout.addLayout(footer)
         self.tree.itemDoubleClicked.connect(self.open_item)
 
     def bind(self, service, initial=""):
@@ -154,7 +162,9 @@ class Browser(QFrame):
         self.initial = initial
         self.current = ""
         self.pending = self.mutating = False
+        self._hidden_rows.clear()
         self.tree.clear()
+        self.show_hidden.setChecked(False)
         self.path.clear()
         self.setEnabled(service is not None)
         if service:
@@ -177,6 +187,8 @@ class Browser(QFrame):
                 return
             self.current, entries = result
             self.path.setText(self.current)
+            self._hidden_rows.clear()
+            self._attributes_incomplete = any(entry.hidden is None for entry in entries)
             self.tree.clear()
             file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
             folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
@@ -190,9 +202,11 @@ class Browser(QFrame):
                 row.setToolTip(0, entry.path)
                 row.setIcon(0, folder_icon if entry.directory else file_icon)
                 self.tree.addTopLevelItem(row)
+                if entry.hidden:
+                    self._hidden_rows.append(row)
             self.pending = False
             self.tree.setEnabled(True)
-            self.message.setText(f"{len(entries):,} 项" if entries else "此文件夹为空。")
+            self._update_visibility()
 
         def failed(error):
             if ticket == self.sequence:
@@ -201,6 +215,26 @@ class Browser(QFrame):
                 self.message.setText(f"无法读取目录 · {error}")
 
         self.workers.run(lambda: service.list(self.remote, path), done, failed)
+
+    def _update_visibility(self):
+        show = self.show_hidden.isChecked()
+        for row in self._hidden_rows:
+            if not show:
+                row.setSelected(False)
+            row.setHidden(not show)
+        current = self.tree.currentItem()
+        if current is not None and current.isHidden():
+            self.tree.selectionModel().clearCurrentIndex()
+        if self.pending or self.mutating or not self.current:
+            return
+        total = self.tree.topLevelItemCount()
+        hidden = 0 if show else len(self._hidden_rows)
+        message = f"{total - hidden:,} 项" if total else "此文件夹为空。"
+        if hidden:
+            message += f" · 已隐藏 {hidden:,} 项"
+        if self._attributes_incomplete and not show:
+            message += " · 部分隐藏属性无法读取"
+        self.message.setText(message)
 
     def go_up(self):
         if self.current:
