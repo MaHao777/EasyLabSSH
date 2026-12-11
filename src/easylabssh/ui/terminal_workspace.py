@@ -1,9 +1,58 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QPushButton, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from .icons import glyph
 from .terminal import TerminalPanel
+from .theme import current_colors
+
+
+class TerminalPane(QTabWidget):
+    """Fit the current session's controls beside its tabs when there is room."""
+
+    def __init__(self):
+        super().__init__()
+        self.pinned = None
+        self.setObjectName("terminalTabs")
+        # Allow the splitter to shrink past the width of the single-line header.
+        self.setMinimumWidth(280)
+        self.setTabsClosable(True)
+        self.tabBar().setExpanding(False)
+        self.tabBar().setDrawBase(False)
+        self.currentChanged.connect(self.arrange_header)
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            self.arrange_header()
+        return result
+
+    def arrange_header(self):
+        panel = self.currentWidget()
+        if panel:
+            text_width = panel.status.fontMetrics().horizontalAdvance(panel.status.text())
+            button_width = max(panel.open_button.minimumWidth(), panel.open_button.sizeHint().width())
+            controls = text_width + panel.header.layout().spacing() + button_width
+            # Leave space for at least one tab and the scroll buttons.
+            if controls + self.tabBar().minimumSizeHint().width() + 16 > self.width():
+                panel = None
+        if self.pinned is panel:
+            return
+        if self.pinned:
+            previous = self.pinned
+            self.setCornerWidget(None)
+            previous.status.setWordWrap(True)
+            previous.header.layout().setContentsMargins(0, 0, 0, 0)
+            previous.layout().insertWidget(0, previous.header)
+            previous.header.show()
+        self.pinned = panel
+        if panel:
+            panel.status.setWordWrap(False)
+            panel.header.layout().setContentsMargins(12, 0, 0, 0)
+            self.setCornerWidget(panel.header)
+            panel.header.show()
 
 
 class TerminalWorkspace(QWidget):
@@ -15,15 +64,21 @@ class TerminalWorkspace(QWidget):
         self.next_number = 1
 
         self.new_button = QPushButton("新建终端")
+        self.new_button.setObjectName("newTerminal")
         self.new_button.clicked.connect(self.new_terminal)
         self.split_button = QPushButton("左右分屏")
         self.split_button.clicked.connect(self.toggle_split)
-        toolbar = QHBoxLayout()
-        toolbar.addWidget(self.new_button)
-        toolbar.addWidget(self.split_button)
-        toolbar.addStretch()
+        self.toolbar = QWidget(self)
+        toolbar = QHBoxLayout(self.toolbar)
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(8)
+        for button in (self.new_button, self.split_button):
+            button.setIconSize(QSize(21, 16))
+            toolbar.addWidget(button)
+        self.update_icons(current_colors())
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setObjectName("terminalFrame")
         self.splitter.setChildrenCollapsible(False)
         self.left = self.make_pane()
         self.right = self.make_pane()
@@ -34,19 +89,19 @@ class TerminalWorkspace(QWidget):
         keys.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(toolbar)
+        layout.addWidget(self.toolbar, 0, Qt.AlignmentFlag.AlignRight)
         layout.addWidget(self.splitter, 1)
         layout.addWidget(keys)
         QApplication.instance().focusChanged.connect(self.focus_changed)
         self.add_terminal(self.left)
         self.update_controls()
 
+    def update_icons(self, colors):
+        self.new_button.setIcon(QIcon(glyph("add", colors["accent"], 16, padded=True)))
+        self.split_button.setIcon(QIcon(glyph("split", colors["secondary"], 16, padded=True)))
+
     def make_pane(self):
-        pane = QTabWidget()
-        pane.setObjectName("terminalTabs")
-        pane.setTabsClosable(True)
-        pane.tabBar().setExpanding(False)
-        pane.tabBar().setDrawBase(False)
+        pane = TerminalPane()
         pane.tabBarClicked.connect(lambda index: self.focus_tab(pane, index))
         pane.tabCloseRequested.connect(lambda index: self.close_terminal(pane, index))
         self.splitter.addWidget(pane)
@@ -119,7 +174,7 @@ class TerminalWorkspace(QWidget):
         else:
             panel = self.add_terminal(self.right)
             panel.open_terminal()
-        self.splitter.setSizes([1, 1])
+        self.splitter.setSizes([self.splitter.width()] * 2)
         self.focus_tab(self.right, self.right.indexOf(panel))
 
     def merge_panes(self):

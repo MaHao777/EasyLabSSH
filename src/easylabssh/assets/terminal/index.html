@@ -6,8 +6,9 @@
         content="default-src 'none'; script-src 'self' qrc:; style-src 'self' 'unsafe-inline'">
   <link rel="stylesheet" href="xterm.css">
   <style>
-    html, body { height: 100%; margin: 0; background: #142235; }
-    #terminal { position: absolute; inset: 10px; overflow: hidden; }
+    html, body { height: 100%; margin: 0; background: transparent; }
+    #terminal { position: absolute; inset: 10px; overflow: hidden; visibility: hidden; }
+    #terminal .slider { border-radius: 6px; }
   </style>
   <script defer src="qrc:///qtwebchannel/qwebchannel.js"></script>
   <script defer src="xterm.js"></script>

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QProgressBar, QPushButton,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -8,14 +8,21 @@ from PySide6.QtWidgets import (
 
 from ..monitor import MonitorService
 from .files import bytes_label
+from .icons import ASSETS, glyph, render_svg
 
 
 class Metric(QFrame):
-    def __init__(self, title, progress=True):
+    def __init__(self, title, icon, progress=True):
         super().__init__()
         self.setObjectName("panel")
         name = QLabel(title)
         name.setObjectName("section")
+        mark = QLabel()
+        mark.setPixmap(glyph(icon, size=21))
+        head = QHBoxLayout()
+        head.addWidget(name)
+        head.addStretch()
+        head.addWidget(mark)
         self.value = QLabel("—")
         self.value.setObjectName("metric")
         self.detail = QLabel()
@@ -24,12 +31,15 @@ class Metric(QFrame):
         self.progress = QProgressBar() if progress else None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
-        layout.addWidget(name)
+        layout.addLayout(head)
         layout.addWidget(self.value)
         if self.progress:
             self.progress.setRange(0, 100)
             self.progress.setTextVisible(False)
+            self.progress.setFixedHeight(6)
             layout.addWidget(self.progress)
+        else:
+            layout.addSpacing(12)
         layout.addWidget(self.detail)
         layout.addStretch()
 
@@ -49,6 +59,7 @@ def table_panel(title, headings):
     table.setRootIsDecorated(False)
     table.setAlternatingRowColors(True)
     table.setHeaderLabels(headings)
+    table.header().setStretchLastSection(False)
     table.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
     layout = QVBoxLayout(panel)
     layout.setContentsMargins(14, 14, 14, 14)
@@ -71,16 +82,34 @@ class MonitorPage(QWidget):
         header = QHBoxLayout()
         header.addWidget(self.notice, 1)
         header.addWidget(self.refresh)
-        self.cpu = Metric("处理器")
-        self.memory = Metric("内存")
-        self.devices = Metric("SSH 在线设备", progress=False)
+        self.cpu = Metric("处理器", "cpu")
+        self.memory = Metric("内存", "memory")
+        self.devices = Metric("SSH 在线设备", "devices", progress=False)
         cards = QGridLayout()
         cards.setSpacing(12)
         for i, card in enumerate((self.cpu, self.memory, self.devices)):
             cards.addWidget(card, 0, i)
             cards.setColumnStretch(i, 1)
-        disks, self.disk_table = table_panel("磁盘", ["盘符 / 卷标", "已用", "可用", "容量"])
-        gpu, self.gpu_table = table_panel("GPU", ["设备", "利用率", "显存", "温度"])
+        self.disks, self.disk_table = table_panel("磁盘", ["盘符 / 卷标", "已用", "可用", "容量"])
+        self.gpu, self.gpu_table = table_panel("GPU", ["设备", "利用率", "显存", "温度"])
+        self.offline = QFrame()
+        self.offline.setObjectName("panel")
+        empty = QVBoxLayout(self.offline)
+        empty.setSpacing(10)
+        self.artwork = QLabel()
+        heading = QLabel("尚未连接服务器")
+        heading.setObjectName("emptyTitle")
+        hint = QLabel("点击右上角的「连接服务器」，即可查看实时用量、GPU 和磁盘信息。")
+        hint.setObjectName("muted")
+        self.guide_button = QPushButton("查看使用说明  →")
+        self.guide_button.setObjectName("guideLink")
+        self.guide_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        empty.addStretch()
+        for widget in (self.artwork, heading, hint):
+            empty.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty.addSpacing(5)
+        empty.addWidget(self.guide_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty.addStretch()
         for i, width in enumerate((112, 185, 106), start=1):
             self.gpu_table.setColumnWidth(i, width)
         for i in range(1, 4):
@@ -90,20 +119,30 @@ class MonitorPage(QWidget):
         layout.setSpacing(12)
         layout.addLayout(header)
         layout.addLayout(cards)
-        layout.addWidget(gpu, 1)
-        layout.addWidget(disks, 1)
+        layout.addWidget(self.offline, 1)
+        layout.addWidget(self.gpu, 1)
+        layout.addWidget(self.disks, 1)
         timer = QTimer(self)
         timer.timeout.connect(lambda: self.poll() if self.isVisible() else None)
         timer.start(5000)
         self.bind(None)
 
+    def update_artwork(self, colors):
+        svg = (ASSETS / "offline.svg").read_text(encoding="utf-8")
+        svg = svg.replace("currentColor", colors["secondary"]).replace("#fffefa", colors["panel"])
+        self.artwork.setPixmap(render_svg(svg.encode(), 308, 148))
+
     def bind(self, session):
         self.service = MonitorService(session) if session else None
         self.busy = False
-        self.notice.setText("正在等待服务器数据。" if session else "连接服务器后可查看资源和 SSH 连接。")
+        self.notice.setText("正在等待服务器数据。")
+        for widget in (self.notice, self.refresh, self.disks, self.gpu):
+            widget.setVisible(bool(session))
+        self.offline.setVisible(not session)
         self.refresh.setEnabled(bool(self.service))
-        for card in (self.cpu, self.memory, self.devices):
-            card.update_value()
+        self.cpu.update_value(detail="CPU 使用率")
+        self.memory.update_value(detail="已用内存 / 总内存")
+        self.devices.update_value(detail="按来源 IP 去重")
         self.disk_table.clear()
         self.gpu_table.clear()
         if self.isVisible() and session:

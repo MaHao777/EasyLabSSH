@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..terminal import TerminalWorker
+from .theme import current_colors
 
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "terminal"
@@ -101,6 +102,7 @@ class TerminalDocument(QWebEnginePage):
 
 
 class TerminalBridge(QObject):
+    theme_changed = Signal("QVariantMap")
     reset_display = Signal(int)
     enable_input = Signal(int, bool)
     focus_terminal = Signal(int)
@@ -150,14 +152,19 @@ class TerminalPanel(QWidget):
         self.document_loaded = self.live = self.render_pending = False
 
         self.open_button = QPushButton("打开终端")
+        self.open_button.setMinimumWidth(90)
         self.open_button.setObjectName("primary")
         self.open_button.clicked.connect(self.toggle)
         self.status = QLabel()
         self.status.setObjectName("muted")
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
-        header = QHBoxLayout()
-        header.addWidget(self.open_button)
+        self.header = QWidget()
+        header = QHBoxLayout(self.header)
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(12)
         header.addWidget(self.status, 1)
+        header.addWidget(self.open_button)
 
         self.command_preview = QLineEdit()
         self.command_preview.setPlaceholderText("选择命令后可修改环境名、路径或参数")
@@ -166,6 +173,7 @@ class TerminalPanel(QWidget):
             QRegularExpression(r"[^\x00-\x1f\x7f]*"), self.command_preview))
         self.command_preview.textChanged.connect(self.controls)
         self.paste_button = QPushButton("粘贴到终端")
+        self.paste_button.setMinimumWidth(90)
         self.paste_button.clicked.connect(lambda: self.paste(self.command_preview.text()))
         self.paste_button.setToolTip("粘贴到当前输入行，按 Enter 执行")
         library = QToolButton()
@@ -176,18 +184,21 @@ class TerminalPanel(QWidget):
         self.add_commands(menu, COMMANDS.items())
         library.setMenu(menu)
         shortcuts = QHBoxLayout()
+        shortcuts.setSpacing(8)
         shortcuts.addWidget(library)
         shortcuts.addWidget(self.command_preview, 1)
         shortcuts.addWidget(self.paste_button)
 
         self.display = QStackedWidget()
-        self.placeholder = QLabel("打开终端后，可直接在服务器上输入 PowerShell 命令。")
+        self.placeholder = QLabel("打开终端后即可输入 PowerShell 命令。")
         self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.placeholder.setWordWrap(True)
-        self.placeholder.setStyleSheet("background: #142235; color: #b5c6da;")
+        self.placeholder.setObjectName("terminalPlaceholder")
         self.display.addWidget(self.placeholder)
         outer = QVBoxLayout(self)
-        outer.addLayout(header)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(10)
+        outer.addWidget(self.header)
         outer.addLayout(shortcuts)
         outer.addWidget(self.display, 1)
 
@@ -273,7 +284,7 @@ class TerminalPanel(QWidget):
     def create_document(self):
         view = QWebEngineView(self.display)
         page = TerminalDocument(view)
-        page.setBackgroundColor(QColor("#142235"))
+        page.setBackgroundColor(QColor(current_colors()["field"]))
         page.setUrlRequestInterceptor(TerminalResources(page))
         page.settings().setAttribute(
             QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
@@ -297,10 +308,26 @@ class TerminalPanel(QWidget):
         if bridge is not self.bridge or self.document_loaded:
             return
         self.document_loaded = True
+        self.update_theme()
         self.resize_terminal(columns, rows)
         if self.session and self.load_timeout.isActive():
             self.load_timeout.stop()
             self.start_worker()
+
+    def update_theme(self):
+        if self.view is None:
+            return
+        colors = current_colors()
+        self.view.page().setBackgroundColor(QColor(colors["field"]))
+        if self.document_loaded:
+            self.bridge.theme_changed.emit({
+                "background": colors["field"], "foreground": colors["text"],
+                "cursor": colors["accent"], "cursorAccent": colors["field"],
+                "selectionBackground": colors["selected"],
+                "scrollbarSliderBackground": colors["thumb"],
+                "scrollbarSliderHoverBackground": colors["thumb_hover"],
+                "scrollbarSliderActiveBackground": colors["meter"],
+            })
 
     def document_failed(self, message):
         if self.view is None:
@@ -343,7 +370,7 @@ class TerminalPanel(QWidget):
                 self.status.setText(f"{self.session.profile.user}@{self.session.profile.host} · PowerShell")
             self.bridge.enable_input.emit(self.generation, state)
             focused = QApplication.focusWidget()
-            if state and focused is not None and self.isAncestorOf(focused):
+            if state and focused is not None and (focused is self.open_button or self.isAncestorOf(focused)):
                 self.focus_terminal()
             self.controls()
 

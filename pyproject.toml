@@ -19,7 +19,7 @@ easylabssh = "easylabssh.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-easylabssh = ["assets/*.ico", "assets/terminal/*"]
+easylabssh = ["assets/*.ico", "assets/terminal/*", "assets/ui/*.svg"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

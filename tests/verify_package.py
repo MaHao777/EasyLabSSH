@@ -40,10 +40,12 @@ def verify(archive):
             for name in ("agent.py", "task_runner.py", "task_state.py"):
                 file = f"EasyLabSSH/_internal/easylabssh/remote/{name}"
                 assert package.read(file) == (Path("src/easylabssh/remote") / name).read_bytes(), file
-            terminal = Path("src/easylabssh/assets/terminal")
-            for asset in terminal.iterdir():
-                file = f"EasyLabSSH/_internal/easylabssh/assets/terminal/{asset.name}"
-                assert package.read(file) == asset.read_bytes(), file
+            icon = Path("src/easylabssh/assets/easylabssh.ico")
+            assert package.read("EasyLabSSH/_internal/easylabssh/assets/easylabssh.ico") == icon.read_bytes()
+            for directory in ("terminal", "ui"):
+                for asset in (Path("src/easylabssh/assets") / directory).iterdir():
+                    file = f"EasyLabSSH/_internal/easylabssh/assets/{directory}/{asset.name}"
+                    assert package.read(file) == asset.read_bytes(), file
             for name in ("QtWebEngineProcess.exe", "Qt6WebEngineCore.dll", "qtwebengine_resources.pak"):
                 assert any(Path(entry).name == name for entry in package.namelist()), name
             package.extractall(root)

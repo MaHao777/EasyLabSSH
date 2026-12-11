@@ -69,6 +69,17 @@ class ProfileStore:
         self.root = Path(root) if root is not None else base / "EasyLabSSH"
         self.known_hosts = self.root / "known_hosts"
 
+    def load_theme(self):
+        try:
+            return "dark" if (self.root / "theme").read_bytes() == b"dark" else "light"
+        except OSError:
+            return "light"
+
+    def save_theme(self, name):
+        if name not in ("light", "dark"):
+            raise ValueError("Unknown theme")
+        atomic_write(self.root / "theme", name.encode("ascii"))
+
     def load(self):
         try:
             values = json.loads((self.root / "profiles.json").read_text(encoding="utf-8"))

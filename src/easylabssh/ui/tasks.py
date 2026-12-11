@@ -3,7 +3,7 @@ import time
 from datetime import datetime
 
 from PySide6.QtCore import QSignalBlocker, QTimer, Qt
-from PySide6.QtGui import QFont, QTextCursor
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem,
@@ -79,6 +79,7 @@ class TasksPage(QWidget):
         self.form_feedback.setWordWrap(True)
         self.form_feedback.setObjectName("muted")
         form, form_layout = frame()
+        form.setMinimumWidth(286)
         form_layout.addWidget(title("新建 Python 任务"))
         form_layout.addSpacing(4)
         form_layout.addWidget(QLabel("Conda 环境 / Python 解释器"))
@@ -106,20 +107,21 @@ class TasksPage(QWidget):
         self.table.setRootIsDecorated(False)
         self.table.setAlternatingRowColors(True)
         self.table.setHeaderLabels(["任务", "类型", "状态", "运行时间", "创建时间"])
+        self.table.header().setStretchLastSection(False)
         self.table.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for i, width in enumerate((75, 87, 92, 136), start=1):
+        for i, width in enumerate((62, 72, 78, 118), start=1):
             self.table.setColumnWidth(i, width)
         self.table.currentItemChanged.connect(lambda current, _: self.select_task(current))
         self.stop = QPushButton("停止任务")
         self.stop.setObjectName("danger")
         self.stop.clicked.connect(self.stop_task)
-        refresh = QPushButton("刷新")
-        refresh.clicked.connect(self.poll)
+        self.refresh = QPushButton("刷新")
+        self.refresh.clicked.connect(self.poll)
         tasks, tasks_layout = frame()
         head = QHBoxLayout()
         head.addWidget(title("任务记录"))
         head.addStretch()
-        head.addWidget(refresh)
+        head.addWidget(self.refresh)
         head.addWidget(self.stop)
         tasks_layout.addLayout(head)
         tasks_layout.addWidget(self.table)
@@ -129,9 +131,10 @@ class TasksPage(QWidget):
         tasks_layout.addWidget(self.status)
 
         self.log_title = title("运行日志")
+        self.log_title.setWordWrap(True)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
-        self.log.setFont(QFont("Consolas", 10))
+        self.log.setObjectName("log")
         self.log.setMaximumBlockCount(6000)
         self.log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.log.setPlaceholderText("选择任务查看实时日志。")
@@ -149,14 +152,21 @@ class TasksPage(QWidget):
         horizontal.addWidget(form)
         horizontal.addWidget(vertical)
         horizontal.setSizes([350, 670])
+        horizontal.setStretchFactor(0, 1)
         horizontal.setStretchFactor(1, 1)
         self.terminal = TerminalWorkspace(self)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("taskTabs")
+        self.tabs.tabBar().setObjectName("taskBar")
         self.tabs.tabBar().setExpanding(False)
         self.tabs.tabBar().setDrawBase(False)
         self.tabs.addTab(horizontal, "后台任务")
         self.tabs.addTab(self.terminal, "交互终端")
+        self.tabs.setCornerWidget(self.terminal.toolbar)
+        self.terminal.toolbar.hide()
+        self.tabs.currentChanged.connect(
+            lambda index: self.terminal.toolbar.setVisible(self.tabs.widget(index) is self.terminal)
+        )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.tabs)
@@ -182,6 +192,7 @@ class TasksPage(QWidget):
 
     def controls(self):
         connected = bool(self.service)
+        self.refresh.setEnabled(connected)
         for widget in (self.interpreter, self.script, self.cwd, self.args, self.browse):
             widget.setEnabled(connected)
         self.start.setEnabled(connected and not self.action_busy)
@@ -392,6 +403,7 @@ class TasksPage(QWidget):
                     duration(state), datetime.fromtimestamp(state["created_at"]).strftime("%m-%d %H:%M:%S"),
                 ])
                 row.setData(0, ROLE, state)
+                row.setToolTip(0, state["name"])
                 self.table.addTopLevelItem(row)
                 if selected == state["id"]:
                     current = row

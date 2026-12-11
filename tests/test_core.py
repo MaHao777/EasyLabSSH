@@ -111,11 +111,18 @@ def test_qt_main_window_opens_and_navigates(tmp_path, monkeypatch):
     app.setStyleSheet(STYLE)
     window = MainWindow(ProfileStore(tmp_path))
     window.show()
-    assert window.stack.currentWidget() is window.files
-    for index, heading in enumerate(("设置", "文件管理", "任务管理", "服务器状态")):
-        window.show_page(index)
+    assert window.stack.currentWidget() is window.monitor
+    headings = ("服务器状态", "文件管理", "任务管理", "设置", "使用说明")
+    assert [button.text() for button in window.navigation.buttons()] == list(headings)
+    for index, heading in enumerate(headings):
+        window.navigation.button(index).click()
         QTest.qWait(20)
         assert window.heading.text() == heading
         assert window.stack.currentWidget().isVisible()
+    window.show_page(0)
+    assert window.navigation.checkedId() == 0
+    window.monitor.guide_button.click()
+    assert window.stack.currentWidget() is window.guide
+    assert window.navigation.checkedId() == 4
     window.close()
     assert window.workers.pool.waitForDone(2000)

@@ -8,12 +8,7 @@ const terminal = new Terminal({
   cursorBlink: true,
   disableStdin: true,
   windowsPty: { backend: "conpty" },
-  theme: {
-    background: "#142235",
-    foreground: "#edf3fa",
-    cursor: "#83e0bf",
-    selectionBackground: "#34576b",
-  },
+  minimumContrastRatio: 4.5,
 });
 const fit = new FitAddon.FitAddon();
 terminal.loadAddon(fit);
@@ -22,6 +17,10 @@ terminal.open(container);
 new QWebChannel(qt.webChannelTransport, ({ objects: { terminalBridge: bridge } }) => {
   let generation = 0;
 
+  bridge.theme_changed.connect(colors => {
+    terminal.options.theme = colors;
+    container.style.visibility = "visible";
+  });
   terminal.onData(text => bridge.send_input(generation, text));
   terminal.onResize(({ cols, rows }) => bridge.resize_terminal(generation, cols, rows));
   terminal.attachCustomKeyEventHandler(event => {

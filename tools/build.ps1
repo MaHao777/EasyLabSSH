@@ -12,6 +12,7 @@ try {
         "--version-file", "tools/windows_version.txt",
         "--add-data", "${icon}:easylabssh/assets",
         "--add-data", "src/easylabssh/assets/terminal:easylabssh/assets/terminal",
+        "--add-data", "src/easylabssh/assets/ui:easylabssh/assets/ui",
         "--add-data", "src/easylabssh/remote/agent.py:easylabssh/remote",
         "--add-data", "src/easylabssh/remote/task_runner.py:easylabssh/remote",
         "--add-data", "src/easylabssh/remote/task_state.py:easylabssh/remote",

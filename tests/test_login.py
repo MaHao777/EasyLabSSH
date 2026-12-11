@@ -40,7 +40,7 @@ def test_connection_input_visible_with_dark_palette(app, tmp_path):
             QTest.keyClicks(field, value)
             assert field.text() == value
             palette = field.palette()
-            assert palette.color(QPalette.ColorRole.Text) == QColor("#1c2838")
+            assert palette.color(QPalette.ColorRole.Text).lightness() < 90
             assert palette.color(QPalette.ColorRole.PlaceholderText) != palette.color(QPalette.ColorRole.Base)
         QTest.keyClick(dialog.password, Qt.Key.Key_Return)
         assert dialog.profile.port == 22
@@ -54,7 +54,7 @@ def test_login_saved_only_after_connection_and_managed_from_settings(app, tmp_pa
     store = ProfileStore(tmp_path)
     window = MainWindow(store)
     window.show()
-    assert window.stack.widget(0) is window.settings
+    assert window.stack.widget(3) is window.settings
     for page in (window.files, window.tasks, window.monitor):
         monkeypatch.setattr(page, "bind", lambda session: None)
     warnings = []

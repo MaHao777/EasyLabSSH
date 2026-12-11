@@ -43,9 +43,10 @@ class FileTree(QTreeWidget):
         self.setAcceptDrops(drag)
         self.setDropIndicatorShown(drag)
         self.setHeaderLabels(["名称", "大小", "修改时间"])
+        self.header().setStretchLastSection(False)
         self.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.setColumnWidth(1, 90)
-        self.setColumnWidth(2, 143)
+        self.setColumnWidth(1, 80)
+        self.setColumnWidth(2, 130)
 
     def entries(self):
         return [item.data(0, ROLE) for item in self.selectedItems()]
@@ -144,6 +145,7 @@ class Browser(QFrame):
         layout.addLayout(location)
         if manage:
             mkdir, rename, delete = (QPushButton(label) for label in ("新建文件夹", "重命名", "删除"))
+            delete.setObjectName("danger")
             actions = QHBoxLayout()
             for button in (mkdir, rename, delete):
                 actions.addWidget(button)
@@ -358,6 +360,7 @@ class FilesPage(QWidget):
         self.local.bind(FileService(), str(Path.home()))
         self.remote.bind(None)
         self.upload = QPushButton("上传到服务器 →")
+        self.upload.setObjectName("primary")
         self.download = QPushButton("← 下载到本地")
         self.upload.clicked.connect(lambda: self.copy_selected(True))
         self.download.clicked.connect(lambda: self.copy_selected(False))
