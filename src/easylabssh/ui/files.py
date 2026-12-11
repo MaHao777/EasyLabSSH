@@ -5,16 +5,17 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QMimeData, Qt, Signal
+from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtGui import QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView,
-    QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QProgressBar, QPushButton, QSplitter,
+    QInputDialog, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSplitter,
     QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..files import FileService, TransferCancelled
 from ..paths import remote_parent
+from .directory_jump import DirectoryJump
 
 ROLE = Qt.ItemDataRole.UserRole
 MIME = "application/x-easylabssh-paths"
@@ -120,15 +121,19 @@ class Browser(QFrame):
         self.up = QPushButton("上级")
         self.home = QPushButton("起始目录")
         self.refresh = QPushButton("刷新")
-        self.drives = QPushButton("盘符")
+        self.quick = QPushButton("快速跳转 ▾")
+        self.quick.setObjectName("quickJump")
+        self.quick.setToolTip("预览各盘文件夹，或返回最近访问的目录")
+        self.jump = DirectoryJump(self.quick, workers, remote)
+        self.jump.chosen.connect(self.navigate)
         self.up.clicked.connect(self.go_up)
         self.home.clicked.connect(lambda: self.navigate(self.initial))
         self.refresh.clicked.connect(lambda: self.navigate(self.current or self.initial))
-        self.drives.clicked.connect(self.choose_drive)
+        self.quick.clicked.connect(self.open_jump)
         header = QHBoxLayout()
         header.addWidget(title)
         header.addStretch()
-        for button in (self.drives, self.home, self.refresh):
+        for button in (self.quick, self.home, self.refresh):
             header.addWidget(button)
         location = QHBoxLayout()
         location.addWidget(self.up)
@@ -158,6 +163,7 @@ class Browser(QFrame):
 
     def bind(self, service, initial=""):
         self.sequence += 1
+        self.jump.reset()
         self.service = service
         self.initial = initial
         self.current = ""
@@ -186,6 +192,7 @@ class Browser(QFrame):
             if ticket != self.sequence:
                 return
             self.current, entries = result
+            self.jump.remember(self.current)
             self.path.setText(self.current)
             self._hidden_rows.clear()
             self._attributes_incomplete = any(entry.hidden is None for entry in entries)
@@ -241,34 +248,9 @@ class Browser(QFrame):
             path = remote_parent(self.current) if self.remote else str(Path(self.current).parent)
             self.navigate(path)
 
-    def choose_drive(self):
-        service = self.service
-        if not service:
-            return
-        if not self.remote:
-            self.show_drives([drive.absoluteFilePath() for drive in QDir.drives()])
-            return
-        self.drives.setEnabled(False)
-
-        def done(result):
-            self.drives.setEnabled(True)
-            if self.service is not service or not self.isVisible():
-                return
-            if isinstance(result, Exception):
-                self.message.setText(f"无法读取盘符 · {result}")
-            else:
-                self.show_drives(result)
-
-        self.workers.run(service.remote_drives, done, done)
-
-    def show_drives(self, paths):
-        menu = QMenu(self)
-        for path in paths:
-            action = menu.addAction(path)
-            action.triggered.connect(lambda _checked=False, p=path: self.navigate(p))
-        if paths:
-            menu.exec(self.drives.mapToGlobal(self.drives.rect().bottomLeft()))
-        menu.deleteLater()
+    def open_jump(self):
+        if self.service and not self.mutating:
+            self.jump.open_for(self.service, self.current, self.show_hidden.isChecked())
 
     def open_item(self, item, _column):
         entry = item.data(0, ROLE)

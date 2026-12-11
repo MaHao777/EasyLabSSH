@@ -29,6 +29,20 @@ QPushButton#primary:hover { background: #0a5848; }
 QPushButton#primary:disabled { background: #ebf0f3; border-color: #dae2e9; color: #8493a2; }
 QPushButton#danger { color: #a0322f; }
 QPushButton#danger:disabled { color: #8493a2; }
+QPushButton#quickJump:enabled {
+    color: #125f51; background: #eaf5f2; border-color: #c3ddd5; padding: 6px 9px;
+}
+QPushButton#quickJump:hover, QPushButton#quickJump:pressed { background: #dcefea; border-color: #8fbdb1; }
+QFrame#directoryJump { background: #ffffff; border: 1px solid #ccd9e2; }
+QFrame#directoryJump QListWidget {
+    background: #f3f6fa; border: none; border-radius: 5px; color: #26384d;
+    padding: 4px; outline: none;
+}
+QFrame#directoryJump QListWidget::item { padding: 8px 5px; border-radius: 4px; }
+QFrame#directoryJump QListWidget::item:hover { background: #e5f3ef; }
+QFrame#directoryJump QListWidget::item:selected { background: #cfeae3; color: #105b4f; }
+QFrame#directoryJump QTreeWidget::item:hover { background: #e5f3ef; color: #105b4f; }
+QFrame#directoryJump QLabel#muted { font-size: 12px; }
 QPushButton#nav {
     text-align: left; background: transparent; border: none; color: #b8c8d8;
     padding: 11px 12px; border-radius: 6px;
