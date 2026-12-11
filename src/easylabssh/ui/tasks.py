@@ -6,8 +6,8 @@ from PySide6.QtCore import QSignalBlocker, QTimer, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout, QWidget,
+    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QTabWidget, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..files import FileService
@@ -28,6 +28,37 @@ def duration(state):
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def matches_task(state, words):
+    if state["kind"] != "python" or state["status"] != "running" or state.get("stopping"):
+        return False
+    fields = [state["name"], state.get("script", ""), state["cwd"], state.get("interpreter", ""),
+              *state.get("args", []), state["id"], str(state.get("pid", ""))]
+    fields = [field.casefold() for field in fields]
+
+    def matches(word, field):
+        # Consuming the iterator keeps the characters in order, with gaps allowed.
+        remaining = iter(field)
+        return all(char in remaining for char in word)
+
+    return all(any(matches(word, field) for field in fields) for word in words)
+
+
+def task_details(state):
+    lines = [f"任务 ID　{state['id']}", f"运行目录　{state['cwd']}"]
+    if state.get("started_at"):
+        lines.append(f"开始时间　{datetime.fromtimestamp(state['started_at']):%Y-%m-%d %H:%M:%S}")
+    if state["kind"] == "python":
+        if state.get("pid"):
+            lines.append(f"启动进程 PID　{state['pid']}")
+        lines.append(f"执行脚本　{state.get('script') or state['name']}")
+        if state.get("interpreter"):
+            lines.append(f"解释器　{state['interpreter']}")
+        if "args" in state:
+            lines.append("参数（每行一个）" if state["args"] else "参数　无")
+            lines.extend(state["args"])
+    return "\n".join(lines)
 
 
 def frame():
@@ -112,6 +143,12 @@ class TasksPage(QWidget):
         for i, width in enumerate((62, 72, 78, 118), start=1):
             self.table.setColumnWidth(i, width)
         self.table.currentItemChanged.connect(lambda current, _: self.select_task(current))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索运行中的 Python 任务")
+        self.search.setToolTip("按脚本、目录、解释器、参数、任务 ID 或启动进程 PID 搜索，空格分词，回车选择首项。")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.filter_rows)
+        self.search.returnPressed.connect(self.select_first)
         self.stop = QPushButton("停止任务")
         self.stop.setObjectName("danger")
         self.stop.clicked.connect(self.stop_task)
@@ -120,18 +157,34 @@ class TasksPage(QWidget):
         tasks, tasks_layout = frame()
         head = QHBoxLayout()
         head.addWidget(title("任务记录"))
-        head.addStretch()
+        head.addWidget(self.search, 1)
         head.addWidget(self.refresh)
         head.addWidget(self.stop)
         tasks_layout.addLayout(head)
         tasks_layout.addWidget(self.table)
         self.status = QLabel()
         self.status.setObjectName("muted")
-        self.status.setWordWrap(True)
         tasks_layout.addWidget(self.status)
 
         self.log_title = title("运行日志")
-        self.log_title.setWordWrap(True)
+        for label in (self.status, self.log_title):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            # A long Windows path or script name must not widen the entire page.
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.show_details = QPushButton("任务详情")
+        self.show_details.setCheckable(True)
+        self.details = QPlainTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setMaximumHeight(132)
+        self.details.hide()
+        self.show_details.toggled.connect(self.details.setVisible)
+        self.show_details.toggled.connect(
+            lambda expanded: self.show_details.setText("收起详情" if expanded else "任务详情")
+        )
+        log_head = QHBoxLayout()
+        log_head.addWidget(self.log_title, 1)
+        log_head.addWidget(self.show_details)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setObjectName("log")
@@ -139,8 +192,9 @@ class TasksPage(QWidget):
         self.log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.log.setPlaceholderText("选择任务查看实时日志。")
         log_panel, log_layout = frame()
-        log_layout.addWidget(self.log_title)
-        log_layout.addWidget(self.log)
+        log_layout.addLayout(log_head)
+        log_layout.addWidget(self.details, 1)
+        log_layout.addWidget(self.log, 1)
 
         vertical = QSplitter(Qt.Orientation.Vertical)
         vertical.setChildrenCollapsible(False)
@@ -185,6 +239,7 @@ class TasksPage(QWidget):
         self.cwd.clear()
         self.args.clear()
         self.table.clear()
+        self.search.clear()
         self.select_task(None)
         self.status.setText("选择任务查看详情。" if session else "连接服务器后可管理任务。")
         self.form_feedback.setText("")
@@ -193,12 +248,14 @@ class TasksPage(QWidget):
     def controls(self):
         connected = bool(self.service)
         self.refresh.setEnabled(connected)
+        self.search.setEnabled(connected)
         for widget in (self.interpreter, self.script, self.cwd, self.args, self.browse):
             widget.setEnabled(connected)
         self.start.setEnabled(connected and not self.action_busy)
         self.new_env.setEnabled(connected and not self.action_busy)
         self.refresh_env.setEnabled(connected and not self.env_busy)
         state = self.selected()
+        self.show_details.setEnabled(bool(connected and state))
         self.stop.setEnabled(bool(connected and state and not self.action_busy
                                   and state["status"] not in TERMINAL and not state.get("stopping")))
 
@@ -300,6 +357,13 @@ class TasksPage(QWidget):
         row = self.table.currentItem()
         return row.data(0, ROLE) if row else None
 
+    def select_first(self):
+        for i in range(self.table.topLevelItemCount()):
+            row = self.table.topLevelItem(i)
+            if not row.isHidden():
+                self.table.setCurrentItem(row)
+                return
+
     def stop_task(self):
         state, service = self.selected(), self.service
         if not state or not service:
@@ -342,6 +406,11 @@ class TasksPage(QWidget):
             self.decoder.reset()
             self.log.clear()
         self.log_title.setText(f"运行日志 · {state['name']}" if state else "运行日志")
+        details = task_details(state) if state else ""
+        if self.details.toPlainText() != details:
+            self.details.setPlainText(details)
+        if not state:
+            self.show_details.setChecked(False)
         if state:
             detail = state.get("detail")
             code = state.get("exit_code")
@@ -387,11 +456,6 @@ class TasksPage(QWidget):
         previous = {row.data(0, ROLE)["id"]: row.data(0, ROLE)["status"]
                     for i in range(self.table.topLevelItemCount())
                     if (row := self.table.topLevelItem(i))}
-        available = {state["id"] for state in tasks}
-        selected = self.focus_task if self.focus_task in available else self.log_task
-        if self.focus_task in available:
-            self.focus_task = None
-        current = None
         scrollbar = self.table.verticalScrollBar()
         scroll_value = scrollbar.value()
         with QSignalBlocker(self.table):
@@ -405,18 +469,36 @@ class TasksPage(QWidget):
                 row.setData(0, ROLE, state)
                 row.setToolTip(0, state["name"])
                 self.table.addTopLevelItem(row)
-                if selected == state["id"]:
-                    current = row
-            self.table.setCurrentItem(current)
-            scrollbar.setValue(scroll_value)
-        if not tasks:
-            self.status.setText("当前来源 IP 在此工作目录暂无任务。")
-        elif not current:
-            self.status.setText(f"{len(tasks)} 项任务")
-        # Keep selection and the live log offset across table updates.
-        self.select_task(current, refresh=False)
+        self.filter_rows()
+        scrollbar.setValue(scroll_value)
         return any(row["kind"] == "conda" and row["status"] == "succeeded"
                    and previous.get(row["id"]) not in (None, "succeeded") for row in tasks)
+
+    def filter_rows(self):
+        words = self.search.text().casefold().split()
+        count = 0
+        current = focus = None
+        with QSignalBlocker(self.table):
+            for i in range(self.table.topLevelItemCount()):
+                row = self.table.topLevelItem(i)
+                state = row.data(0, ROLE)
+                row.setHidden(bool(words) and not matches_task(state, words))
+                if state["id"] == self.focus_task:
+                    self.focus_task = None
+                    if not row.isHidden():
+                        focus = row
+                if not row.isHidden():
+                    count += 1
+                    if state["id"] == self.log_task:
+                        current = row
+            current = focus or current
+            self.table.setCurrentItem(current)
+        if not current:
+            if words:
+                self.status.setText(f"匹配到 {count} 项运行中的 Python 任务" if count else "没有匹配的运行中 Python 任务。")
+            else:
+                self.status.setText(f"{count} 项任务" if count else "当前来源 IP 在此工作目录暂无任务。")
+        self.select_task(current, refresh=False)
 
     def append_log(self, text):
         scrollbar = self.log.verticalScrollBar()

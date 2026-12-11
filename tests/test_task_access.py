@@ -1,6 +1,8 @@
 import base64
 import importlib
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -63,6 +65,64 @@ def test_task_access_requires_ssh_source(agent, tmp_path, monkeypatch, connectio
         monkeypatch.setenv("SSH_CONNECTION", connection)
     with pytest.raises(PermissionError):
         agent.dispatch(tmp_path, "", {"action": "list", "source_ip": SOURCE})
+
+
+def test_running_python_details_follow_ssh_ownership(agent, tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "detach", lambda _: None)
+    monkeypatch.setattr(importlib.import_module("task_state"), "process_identity", lambda _: 42)
+    interpreter = tmp_path / "python.exe"
+    interpreter.touch()
+    script = tmp_path / "train 模型.py"
+    script.touch()
+    args = ["--data", "样本 A", ""]
+    task_id = uuid4().hex
+    state = agent.dispatch(tmp_path, task_id, {
+        "action": "start", "kind": "python", "cwd": str(tmp_path), "args": args,
+        "interpreter": str(interpreter), "script": str(script),
+    })
+    directory = tmp_path / "ip-jobs" / task_id
+    task_state.transition(state, "running", runner={"pid": 19, "identity": 42})
+    task_state.write_json(directory / "state.json", state)
+
+    # Older runners have a launch spec but no recorded Python process ID.
+    row, = agent.dispatch(tmp_path, "", {"action": "list"})
+    assert (row["interpreter"], row["script"], row["args"]) == (str(interpreter), str(script), args)
+    assert "pid" not in row
+    task_state.write_json(directory / "process.json", {"pid": 1234})
+    row, = agent.dispatch(tmp_path, "", {"action": "list"})
+    assert row["pid"] == 1234
+    assert "args" not in task_state.read_json(directory / "state.json")
+
+    with monkeypatch.context() as patch:
+        patch.setenv("SSH_CONNECTION", f"{OTHER_SOURCE} 50101 192.0.2.1 22")
+        patch.setattr(agent, "read_json", lambda path: pytest.fail(f"Read foreign details: {path}"))
+        assert agent.dispatch(tmp_path, "", {"action": "list"}) == []
+
+    (directory / "spec.json").write_text("{", encoding="utf-8")
+    for invalid_pid in ("invalid", True, 0, -1, 2**32, 2**63):
+        task_state.write_json(directory / "process.json", {"pid": invalid_pid})
+        row, = agent.dispatch(tmp_path, "", {"action": "list"})
+        assert row["id"] == task_id and "args" not in row and "pid" not in row
+
+
+@pytest.mark.parametrize("interpreter", [sys._base_executable, sys.executable])
+def test_runner_records_launched_process_and_preserves_exit_code(tmp_path, interpreter):
+    script = tmp_path / "sample.py"
+    script.write_text("import os\nprint(os.getpid(), os.getppid())\nraise SystemExit(7)\n", encoding="utf-8")
+    task_state.write_json(tmp_path / "spec.json", {
+        "argv": [interpreter, "-u", str(script)], "cwd": str(tmp_path),
+    })
+    runner = Path(task_state.__file__).with_name("task_runner.py")
+    result = subprocess.run([sys.executable, str(runner), "--execute", str(tmp_path)],
+                            input=b"1", capture_output=True, timeout=10)
+    assert result.returncode == 7, result.stderr
+    launched = task_state.read_json(tmp_path / "process.json")["pid"]
+    worker, parent = map(int, result.stdout.split())
+    # On Windows the venv redirector can launch a second Python process.
+    if os.name == "nt" and interpreter != sys._base_executable:
+        assert launched in (worker, parent)
+    else:
+        assert launched == worker
 
 
 def job(root, store, status, created, *, finished=None, owner=None):

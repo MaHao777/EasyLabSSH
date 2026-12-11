@@ -44,6 +44,27 @@ def owned_task(directory, source_ip):
     raise PermissionError("任务不存在或当前来源 IP 无权访问。")
 
 
+def optional_metadata(path):
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def python_details(directory):
+    details = {}
+    argv = optional_metadata(directory / "spec.json").get("argv")
+    # python_spec stores [interpreter, "-u", script, *args] for existing jobs too.
+    if (isinstance(argv, list) and len(argv) >= 3 and argv[1] == "-u"
+            and all(isinstance(arg, str) for arg in argv)):
+        details.update(interpreter=argv[0], script=argv[2], args=argv[3:])
+    pid = optional_metadata(directory / "process.json").get("pid")
+    if type(pid) is int and 0 < pid <= 0xFFFFFFFF:
+        details["pid"] = pid
+    return details
+
+
 def collect_jobs(jobs, cutoff, source_ip=None):
     if not jobs.is_dir() or jobs.resolve() != jobs:
         return []
@@ -64,6 +85,8 @@ def collect_jobs(jobs, cutoff, source_ip=None):
                 expired = directory.rename(jobs / (EXPIRED_PREFIX + job_id))
                 shutil.rmtree(expired)
             elif source_ip is not None and state.get("source_ip") == source_ip:
+                if state.get("kind") == "python" and state["status"] == "running":
+                    state.update(python_details(directory))
                 result.append(state)
         except (OSError, ValueError, KeyError):
             continue

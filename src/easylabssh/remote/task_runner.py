@@ -88,7 +88,13 @@ def execute(directory):
         if spec.get("new_prefix"):
             # Reserve the prefix atomically across clients sharing this workspace.
             Path(spec["new_prefix"]).mkdir(parents=True)
-        return subprocess.call(spec["argv"], cwd=spec["cwd"], env=env, stdin=subprocess.DEVNULL)
+        with subprocess.Popen(spec["argv"], cwd=spec["cwd"], env=env, stdin=subprocess.DEVNULL) as process:
+            if not spec.get("new_prefix"):
+                try:
+                    write_json(directory / "process.json", {"pid": process.pid})
+                except OSError:
+                    pass  # Optional metadata must not interrupt a running script.
+            return process.wait()
     except Exception as error:
         print(f"Unable to execute task: {error}", file=sys.stderr, flush=True)
         return 1
