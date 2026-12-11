@@ -9,6 +9,8 @@ from pathlib import Path
 
 import paramiko
 
+from .paths import remote_path, windows_path
+
 
 class UnknownHost(paramiko.SSHException):
     def __init__(self, hostname, key):
@@ -95,6 +97,57 @@ class Session:
                 deadline.cancel()
             with client:
                 yield client
+
+    def open_terminal(self, columns, rows):
+        try:
+            workdir = windows_path(remote_path(self.profile.workdir, self.home))
+        except ValueError:
+            workdir = ""
+        source = (
+            "[Console]::InputEncoding=[Text.UTF8Encoding]::new($false);"
+            "[Console]::OutputEncoding=[Console]::InputEncoding;"
+            "$OutputEncoding=[Console]::OutputEncoding;"
+            f"try {{Set-Location -LiteralPath {ps_literal(workdir)} -ErrorAction Stop}} "
+            "catch {Set-Location -LiteralPath $HOME}"
+        )
+        encoded = base64.b64encode(source.encode("utf-16-le")).decode("ascii")
+        command = "powershell.exe -NoLogo -NoExit -OutputFormat Text -EncodedCommand " + encoded
+        timeout = 10
+        try:
+            channel = self._channel(timeout)
+        except (paramiko.SSHException, OSError) as error:
+            if not self.active:
+                raise ConnectionError("SSH 连接已中断。") from error
+            raise RuntimeError(f"无法打开 SSH 终端通道：{error}") from error
+
+        expired = threading.Event()
+
+        def expire():
+            expired.set()
+            channel.close()
+
+        deadline = threading.Timer(timeout, expire)
+        deadline.daemon = True
+        deadline.start()
+        stage = "服务器拒绝了伪终端请求。"
+        try:
+            channel.get_pty(term="xterm-256color", width=columns, height=rows)
+            stage = "无法启动服务器上的交互式 PowerShell。"
+            channel.set_combine_stderr(True)
+            channel.exec_command(command)
+            channel.settimeout(0.25)
+        except (paramiko.SSHException, OSError) as error:
+            channel.close()
+            if expired.is_set():
+                raise TimeoutError("打开交互终端超时。") from error
+            if not self.active:
+                raise ConnectionError("SSH 连接已中断。") from error
+            raise RuntimeError(stage) from error
+        finally:
+            deadline.cancel()
+        if expired.is_set():
+            raise TimeoutError("打开交互终端超时。")
+        return channel
 
     def execute_powershell(self, source, timeout=25):
         prefix = (

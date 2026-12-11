@@ -11,6 +11,7 @@ try {
         "--name", "EasyLabSSH", "--paths", "src", "--icon", $icon,
         "--version-file", "tools/windows_version.txt",
         "--add-data", "${icon}:easylabssh/assets",
+        "--add-data", "src/easylabssh/assets/terminal:easylabssh/assets/terminal",
         "--add-data", "src/easylabssh/remote/agent.py:easylabssh/remote",
         "--add-data", "src/easylabssh/remote/task_runner.py:easylabssh/remote",
         "--add-data", "src/easylabssh/remote/task_state.py:easylabssh/remote",
@@ -29,7 +30,7 @@ import shutil
 from pathlib import Path
 
 target = Path("dist/EasyLabSSH/licenses")
-for package in ("PySide6-Essentials", "shiboken6", "paramiko", "cryptography",
+for package in ("PySide6-Essentials", "PySide6-Addons", "shiboken6", "paramiko", "cryptography",
                 "bcrypt", "PyNaCl", "cffi", "invoke", "pyinstaller"):
     distribution = importlib.metadata.distribution(package)
     for path in distribution.files or ():
@@ -47,6 +48,10 @@ for package in ("PySide6-Essentials", "shiboken6", "paramiko", "cryptography",
     Copy-Item -LiteralPath "README.md" -Destination "dist/EasyLabSSH/README.md"
     $archive = "dist/EasyLabSSH-1.0.0-windows-x64.zip"
     Compress-Archive -Path "dist/EasyLabSSH" -DestinationPath $archive -CompressionLevel Optimal -Force
+    $installedBytes = (Get-ChildItem -LiteralPath "dist/EasyLabSSH" -File -Recurse |
+        Measure-Object -Property Length -Sum).Sum
+    "Portable ZIP {0:N1} MiB, extracted {1:N1} MiB" -f ((Get-Item -LiteralPath $archive).Length / 1MB),
+        ($installedBytes / 1MB)
     Get-FileHash -Algorithm SHA256 -LiteralPath $archive
 } finally {
     Pop-Location

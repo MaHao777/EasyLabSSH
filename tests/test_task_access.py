@@ -1,0 +1,134 @@
+import base64
+import importlib
+import os
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from easylabssh.remote import task_state
+from easylabssh.tasks import TaskService
+
+
+SOURCE = "192.0.2.10"
+OTHER_SOURCE = "192.0.2.11"
+WEEK = 7 * 24 * 60 * 60
+
+
+@pytest.fixture
+def agent(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(task_state.__file__).parent))
+    monkeypatch.setenv("SSH_CONNECTION", f"{SOURCE} 50100 192.0.2.1 22")
+    return importlib.import_module("agent")
+
+
+def test_task_access_uses_ssh_source_and_checks_log_and_stop(agent, tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "detach", lambda _: None)
+    interpreter = tmp_path / "python.exe"
+    interpreter.touch()
+    script = tmp_path / "train.py"
+    script.touch()
+    task_id = uuid4().hex
+    request = {"action": "start", "kind": "python", "cwd": str(tmp_path),
+               "interpreter": str(interpreter), "script": str(script), "source_ip": OTHER_SOURCE}
+    assert agent.dispatch(tmp_path, task_id, request)["source_ip"] == SOURCE
+    directory = tmp_path / "ip-jobs" / task_id
+    (directory / "output.log").write_bytes(b"xyz\xff")
+
+    monkeypatch.setenv("SSH_CONNECTION", f"{OTHER_SOURCE} 50101 192.0.2.1 22")
+    assert agent.dispatch(tmp_path, "", {"action": "list"}) == []
+    with pytest.raises(PermissionError):
+        agent.dispatch(tmp_path, task_id, request)
+    for action in ("log", "stop"):
+        with pytest.raises(PermissionError):
+            agent.dispatch(tmp_path, "", {"action": action, "id": task_id, "offset": 0})
+    assert not (directory / "stop").exists()
+
+    monkeypatch.setenv("SSH_CONNECTION", "::ffff:c000:20a 50102 192.0.2.1 22")
+    rows = agent.dispatch(tmp_path, "", {"action": "list"})
+    assert [row["id"] for row in rows] == [task_id]
+    service = TaskService(None)
+    monkeypatch.setattr(service, "_call", lambda action, **fields:
+                        agent.dispatch(tmp_path, "", dict(fields, action=action)))
+    assert service.log(task_id, 1) == (4, b"yz\xff")
+    assert service.stop(task_id)["stopping"]
+
+
+@pytest.mark.parametrize("connection", [None, "", "invalid 50100 192.0.2.1 22"])
+def test_task_access_requires_ssh_source(agent, tmp_path, monkeypatch, connection):
+    if connection is None:
+        monkeypatch.delenv("SSH_CONNECTION")
+    else:
+        monkeypatch.setenv("SSH_CONNECTION", connection)
+    with pytest.raises(PermissionError):
+        agent.dispatch(tmp_path, "", {"action": "list", "source_ip": SOURCE})
+
+
+def job(root, store, status, created, *, finished=None, owner=None):
+    directory = root / store / uuid4().hex
+    directory.mkdir(parents=True)
+    state = {"id": directory.name, "status": status, "created_at": created, "updated_at": created}
+    if finished is not None:
+        state["finished_at"] = state["updated_at"] = finished
+    if owner is not None:
+        state["source_ip"] = owner
+    task_state.write_json(directory / "state.json", state)
+    (directory / "output.log").touch()
+    return directory
+
+
+def test_list_expires_finished_jobs_by_finish_time_and_hides_legacy_jobs(agent, tmp_path, monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(agent.time, "time", lambda: now)
+    monkeypatch.setattr(importlib.import_module("task_state"), "process_identity", lambda _: 42)
+    old = now - WEEK - 1
+    recently_stopped = job(tmp_path, "ip-jobs", "stopped", old - 1, finished=now - 1, owner=SOURCE)
+    cutoff = job(tmp_path, "ip-jobs", "failed", now - WEEK, finished=now - WEEK, owner=SOURCE)
+    running = job(tmp_path, "ip-jobs", "running", old, owner=SOURCE)
+    task_state.write_json(running / "runner.json", {"pid": 17, "identity": 42})
+    expired = job(tmp_path, "ip-jobs", "succeeded", old, finished=old, owner=SOURCE)
+    expired_other = job(tmp_path, "ip-jobs", "stopped", old, finished=old, owner=OTHER_SOURCE)
+    expired_legacy = job(tmp_path, "jobs", "failed", old, finished=old)
+    recent_legacy = job(tmp_path, "jobs", "succeeded", old, finished=now - 1)
+    output = tmp_path / "training-output.txt"
+    output.touch()
+
+    rows = agent.dispatch(tmp_path, "", {"action": "list"})
+
+    assert [row["id"] for row in rows] == [cutoff.name, running.name, recently_stopped.name]
+    assert all(not directory.exists() for directory in (expired, expired_other, expired_legacy))
+    assert recent_legacy.is_dir()
+    assert output.is_file()
+
+
+def test_lost_runner_expiration_starts_when_first_detected(agent, tmp_path, monkeypatch):
+    now = time.time()
+    old = now - 2 * WEEK
+    orphan = job(tmp_path, "ip-jobs", "queued", old, owner=SOURCE)
+    rows = agent.dispatch(tmp_path, "", {"action": "list"})
+    assert rows[0]["status"] == "failed"
+    assert rows[0]["finished_at"] >= now - 1
+    marker = orphan / "queued-runner-lost"
+    os.utime(marker, (now, now))
+    monkeypatch.setattr(agent.time, "time", lambda: now + WEEK + 1)
+    assert agent.dispatch(tmp_path, "", {"action": "list"}) == []
+    assert not orphan.exists()
+
+
+def test_list_retries_interrupted_cleanup(agent, tmp_path, monkeypatch):
+    old = time.time() - WEEK - 60
+    expired = job(tmp_path, "ip-jobs", "succeeded", old, finished=old, owner=SOURCE)
+
+    def interrupted(directory):
+        (directory / "state.json").unlink()
+        raise PermissionError("log file is still in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(agent.shutil, "rmtree", interrupted)
+        assert agent.dispatch(tmp_path, "", {"action": "list"}) == []
+    assert not expired.exists()
+    jobs = expired.parent
+    assert len(list(jobs.iterdir())) == 1
+    assert agent.dispatch(tmp_path, "", {"action": "list"}) == []
+    assert not list(jobs.iterdir())

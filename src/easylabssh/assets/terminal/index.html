@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self' qrc:; style-src 'self' 'unsafe-inline'">
+  <link rel="stylesheet" href="xterm.css">
+  <style>
+    html, body { height: 100%; margin: 0; background: #142235; }
+    #terminal { position: absolute; inset: 10px; overflow: hidden; }
+  </style>
+  <script defer src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script defer src="xterm.js"></script>
+  <script defer src="addon-fit.js"></script>
+  <script defer src="terminal.js"></script>
+</head>
+<body>
+  <div id="terminal" aria-label="远程 PowerShell"></div>
+</body>
+</html>

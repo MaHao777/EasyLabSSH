@@ -7,7 +7,7 @@ name = "EasyLabSSH"
 version = "1.0.0"
 description = "Windows desktop client for research lab servers"
 requires-python = ">=3.11"
-dependencies = ["PySide6-Essentials>=6.8,<7", "paramiko>=3.5,<6"]
+dependencies = ["PySide6>=6.8,<7", "paramiko>=3.5,<6"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "pyinstaller>=6,<7"]
@@ -19,7 +19,7 @@ easylabssh = "easylabssh.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-easylabssh = ["assets/*.ico"]
+easylabssh = ["assets/*.ico", "assets/terminal/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

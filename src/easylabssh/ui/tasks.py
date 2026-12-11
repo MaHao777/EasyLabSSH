@@ -6,13 +6,14 @@ from PySide6.QtCore import QSignalBlocker, QTimer, Qt
 from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTreeWidget, QTreeWidgetItem,
+    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from ..files import FileService
 from ..tasks import TERMINAL, TaskService
 from .files import RemoteScriptDialog
+from .terminal_workspace import TerminalWorkspace
 
 STATUS = {"queued": "排队中", "running": "运行中", "succeeded": "已完成",
           "failed": "失败", "stopped": "已停止"}
@@ -149,15 +150,23 @@ class TasksPage(QWidget):
         horizontal.addWidget(vertical)
         horizontal.setSizes([350, 670])
         horizontal.setStretchFactor(1, 1)
+        self.terminal = TerminalWorkspace(self)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("taskTabs")
+        self.tabs.tabBar().setExpanding(False)
+        self.tabs.tabBar().setDrawBase(False)
+        self.tabs.addTab(horizontal, "后台任务")
+        self.tabs.addTab(self.terminal, "交互终端")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(horizontal)
+        layout.addWidget(self.tabs)
         timer = QTimer(self)
         timer.timeout.connect(self.tick)
         timer.start(2500)
         self.bind(None)
 
     def bind(self, session):
+        self.terminal.bind(session)
         self.service = TaskService(session) if session else None
         self.busy = self.action_busy = self.env_busy = False
         self.focus_task = None
@@ -389,7 +398,7 @@ class TasksPage(QWidget):
             self.table.setCurrentItem(current)
             scrollbar.setValue(scroll_value)
         if not tasks:
-            self.status.setText("此工作目录暂无任务。")
+            self.status.setText("当前来源 IP 在此工作目录暂无任务。")
         elif not current:
             self.status.setText(f"{len(tasks)} 项任务")
         # Keep selection and the live log offset across table updates.

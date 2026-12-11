@@ -30,6 +30,48 @@ QPushButton#nav {
 }
 QPushButton#nav:hover { background: #22394f; color: #ffffff; }
 QPushButton#nav:checked { background: #254258; color: #effffe; font-weight: 700; }
+QTabWidget#taskTabs::pane { border: none; padding-top: 10px; }
+QTabWidget#taskTabs QTabBar {
+    background: #e8eef3; border: 1px solid #dce4ec; border-radius: 9px; padding: 3px;
+}
+QTabWidget#taskTabs QTabBar::tab {
+    background: transparent; color: #506276; border: 1px solid transparent; border-radius: 6px;
+    padding: 6px 14px;
+}
+QTabWidget#taskTabs QTabBar::tab:!selected:hover { background: #f4f8fa; color: #26384d; }
+QTabWidget#taskTabs QTabBar::tab:selected {
+    background: #ffffff; color: #126b59; border-color: #cddfd9; font-weight: 700;
+}
+QTabWidget#taskTabs QTabBar::tab:focus { border-color: #348f7b; }
+QTabWidget#terminalTabs::pane {
+    border: 1px solid #dbe4ec; border-radius: 7px; background: #ffffff;
+}
+QTabWidget#terminalTabs QTabBar::tab {
+    background: #eaf0f5; color: #526477; border: 1px solid #dbe4ec;
+    border-top-left-radius: 6px; border-top-right-radius: 6px;
+    margin-right: 3px; padding: 5px 9px;
+}
+QTabWidget#terminalTabs QTabBar::tab:hover { background: #f3f7fa; color: #26384d; }
+QTabWidget#terminalTabs QTabBar::tab:selected { background: #ffffff; color: #26384d; }
+QTabWidget#terminalTabs QTabBar[activePane="true"]::tab:selected {
+    background: #e5f3ef; border-color: #bbd9d0; color: #126b59;
+}
+QToolButton#commandLibrary {
+    background: #eaf5f2; color: #125f51; border: 1px solid #c3ddd5; border-radius: 6px;
+    padding: 6px 27px 6px 11px; font-weight: 700;
+}
+QToolButton#commandLibrary:hover, QToolButton#commandLibrary:pressed {
+    background: #dcefea; border-color: #8fbdb1;
+}
+QToolButton#commandLibrary:focus { border-color: #348f7b; }
+QToolButton#commandLibrary::menu-indicator { subcontrol-position: right center; right: 9px; }
+QMenu#commandMenu {
+    background: #ffffff; color: #26384d; border: 1px solid #d4e1e8; border-radius: 8px;
+    padding: 4px;
+}
+QMenu#commandMenu::item { padding: 7px 29px 7px 12px; border-radius: 5px; }
+QMenu#commandMenu::item:selected { background: #e5f3ef; color: #105b4f; }
+QMenu#commandMenu::right-arrow { width: 9px; height: 9px; }
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {
     background: #ffffff; border: 1px solid #ced9e3; border-radius: 5px; padding: 6px;
     color: #1c2838; placeholder-text-color: #5e6e81;

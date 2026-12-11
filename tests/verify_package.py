@@ -40,6 +40,12 @@ def verify(archive):
             for name in ("agent.py", "task_runner.py", "task_state.py"):
                 file = f"EasyLabSSH/_internal/easylabssh/remote/{name}"
                 assert package.read(file) == (Path("src/easylabssh/remote") / name).read_bytes(), file
+            terminal = Path("src/easylabssh/assets/terminal")
+            for asset in terminal.iterdir():
+                file = f"EasyLabSSH/_internal/easylabssh/assets/terminal/{asset.name}"
+                assert package.read(file) == asset.read_bytes(), file
+            for name in ("QtWebEngineProcess.exe", "Qt6WebEngineCore.dll", "qtwebengine_resources.pak"):
+                assert any(Path(entry).name == name for entry in package.namelist()), name
             package.extractall(root)
 
         executable = app / "EasyLabSSH.exe"
@@ -70,7 +76,8 @@ def verify(archive):
                 if hwnd:
                     user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
                     assert process.wait(timeout=20) == 0
-                    print("Portable ZIP: intact, Windows x64, native window opened and closed, Agent sources match")
+                    print("Portable ZIP: intact, Windows x64, native window opened and closed, "
+                          "Agent and terminal assets match, Qt WebEngine included")
                     return
                 time.sleep(0.2)
             raise RuntimeError(f"Packaged app did not open its window (exit={process.poll()})")

@@ -23,17 +23,17 @@ class SettingsPage(QWidget):
 
         self.add = QPushButton("新建登录")
         self.add.setObjectName("primary")
-        self.connect = QPushButton("连接")
+        self.connect_button = QPushButton("连接")
         self.edit = QPushButton("编辑")
         self.remove = QPushButton("删除")
         self.remove.setObjectName("danger")
         self.add.clicked.connect(self.new_login.emit)
-        self.connect.clicked.connect(lambda: self.connect_login.emit(self.selected()))
+        self.connect_button.clicked.connect(lambda: self.connect_login.emit(self.selected()))
         self.edit.clicked.connect(lambda: self.edit_login.emit(self.selected()))
         self.remove.clicked.connect(lambda: self.delete_login.emit(self.selected()))
         self.entries.itemDoubleClicked.connect(self.open_login)
         actions = QHBoxLayout()
-        for button in (self.add, self.connect, self.edit, self.remove):
+        for button in (self.add, self.connect_button, self.edit, self.remove):
             actions.addWidget(button)
         actions.addStretch()
 
@@ -70,10 +70,10 @@ class SettingsPage(QWidget):
     def update_actions(self):
         has_selection = self.entries.currentItem() is not None
         self.add.setEnabled(self.connection_available)
-        self.connect.setEnabled(self.connection_available and has_selection)
+        self.connect_button.setEnabled(self.connection_available and has_selection)
         self.edit.setEnabled(has_selection)
         self.remove.setEnabled(has_selection)
 
     def open_login(self, item):
-        if self.connect.isEnabled():
+        if self.connect_button.isEnabled():
             self.connect_login.emit(item.data(0, Qt.ItemDataRole.UserRole))

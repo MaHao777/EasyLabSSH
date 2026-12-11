@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import ntpath
@@ -158,18 +159,8 @@ class TaskService:
     def log(self, task_id, offset):
         if UUID(task_id).hex != task_id:
             raise ValueError("任务编号无效。")
-        runtime = self.prepare()
-        path = posixpath.join(runtime.root, "jobs", task_id, "output.log")
-        offset = max(0, offset)
-        with self.session.sftp() as sftp:
-            try:
-                stream = sftp.open(path, "rb")
-            except FileNotFoundError:
-                return offset, b""
-            with stream:
-                stream.seek(offset)
-                data = stream.read(128 * 1024)
-        return offset + len(data), data
+        new_offset, encoded = self._call("log", id=task_id, offset=offset)
+        return new_offset, base64.b64decode(encoded)
 
     def stop(self, task_id):
         return self._call("stop", id=task_id)

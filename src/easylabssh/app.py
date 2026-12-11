@@ -50,7 +50,7 @@ class MainWindow(QMainWindow):
         self.pages = (
             ("设置", "管理此 Windows 用户下保存的 SSH 登录信息。", self.settings),
             ("文件管理", "浏览本地和远程目录，在两栏之间传输文件。", self.files),
-            ("任务管理", "启动独立后台任务，连接后继续查看状态和日志。", self.tasks),
+            ("任务管理", "启动可断线运行的后台任务，或打开远程 PowerShell。", self.tasks),
             ("服务器状态", "查看硬件用量和当前 SSH 连接。", self.monitor),
         )
         self.heading = QLabel()

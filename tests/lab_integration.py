@@ -29,9 +29,9 @@ def wait_for(service, task_id, statuses, timeout):
 
 def check_gui(profile, password, local, workdir, script):
     from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
-    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent, QInputMethodEvent
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QToolButton
 
     from easylabssh.app import MainWindow
     from easylabssh.ui.theme import STYLE
@@ -48,8 +48,97 @@ def check_gui(profile, password, local, workdir, script):
     window = MainWindow(ProfileStore(local / "ui-profile"))
     window.show()
     window.connect(replace(profile, local_dir=str(local)), password)
+    page = window.tasks
+    workspace = page.terminal
+    terminal = workspace.current_terminal()
+
+    def terminal_text(panel=terminal):
+        result = []
+        panel.view.page().runJavaScript(
+            "Array.from({length: terminal.buffer.active.length}, "
+            "(_, i) => terminal.buffer.active.getLine(i).translateToString(true)).join('\\n')",
+            result.append,
+        )
+        wait(lambda: result, "terminal display")
+        return result[0] or ""
+
+    def terminal_key(key, modifiers=Qt.KeyboardModifier.NoModifier):
+        QTest.keyClick(terminal.view.focusProxy(), key, modifiers)
+
+    def open_terminal():
+        window.show_page(window.stack.indexOf(page))
+        page.tabs.setCurrentWidget(workspace)
+        terminal.open_button.click()
+        wait(lambda: terminal.live, "interactive SSH")
+        wait(lambda: "PS " in terminal_text(), "server PowerShell prompt")
+
     try:
         wait(lambda: window.session and window.files.local.ready and window.files.remote.ready, "GUI connection")
+        assert page.tabs.currentIndex() == 0
+        open_terminal()
+        terminal.findChild(QToolButton).menu().actions()[0].menu().actions()[0].trigger()
+        assert terminal.command_preview.text() == "Get-Location"
+        QTest.mouseClick(terminal.paste_button, Qt.MouseButton.LeftButton)
+        assert terminal.view.focusProxy().hasFocus()
+        wait(lambda: terminal_text().rstrip().endswith("Get-Location"), "preset put on prompt")
+        assert "\nPath\n" not in terminal_text(), "Preset executed before Enter"
+        terminal_key(Qt.Key.Key_Return)
+        wait(lambda: workdir in terminal_text().splitlines(), "terminal started in Unicode workspace")
+        wait(lambda: terminal_text().rstrip().endswith(">"), "prompt after Get-Location")
+        terminal_key(Qt.Key.Key_Up)
+        wait(lambda: terminal_text().rstrip().endswith("Get-Location"), "PowerShell history")
+        terminal_key(Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        wait(lambda: terminal_text().rstrip().endswith(">"), "cleared history input")
+        terminal.send_input("Get-Locat")
+        wait(lambda: terminal_text().rstrip().endswith("Get-Locat"), "tab completion input")
+        terminal_key(Qt.Key.Key_Tab)
+        wait(lambda: terminal_text().rstrip().endswith("Get-Location"), "PowerShell Tab completion")
+        terminal_key(Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        wait(lambda: terminal_text().rstrip().endswith(">"), "cleared tab completion input")
+        terminal.send_input("3,19 | Measure-Object -Sum | Select-Object -ExpandProperty Sum\r")
+        wait(lambda: "\n22\n" in terminal_text(), "PowerShell pipeline")
+
+        event = QInputMethodEvent()
+        event.setCommitString("'终端输入'")
+        QApplication.sendEvent(terminal.view.focusProxy(), event)
+        wait(lambda: terminal_text().rstrip().endswith("'终端输入'"), "Unicode input method")
+        terminal_key(Qt.Key.Key_Return)
+        wait(lambda: "\n终端输入\n" in terminal_text(), "Unicode terminal output")
+
+        previous_columns = terminal.size[0]
+        window.resize(window.width() + 150, window.height() + 50)
+        wait(lambda: terminal.size[0] > previous_columns, "terminal viewer fit")
+        columns = terminal.size[0]
+        QTest.qWait(150)
+        terminal.send_input("(Get-Host).UI.RawUI.WindowSize.Width\r")
+        wait(lambda: f"\n{columns}\n" in terminal_text(), "remote PTY resized")
+
+        original_shell = terminal.worker
+        workspace.new_button.click()
+        other = workspace.current_terminal()
+        wait(lambda: other.live and "PS " in terminal_text(other), "second terminal tab")
+        other_shell = other.worker
+        terminal.send_input("$env:EASYLABSSH_PANE='first'; Write-Output ('Pane-' + $env:EASYLABSSH_PANE)\r")
+        other.send_input("$env:EASYLABSSH_PANE='second'; Write-Output ('Pane-' + $env:EASYLABSSH_PANE)\r")
+        wait(lambda: "\nPane-second\n" in terminal_text(other), "second terminal output")
+        workspace.focus_tab(workspace.left, workspace.left.indexOf(terminal))
+        wait(lambda: "\nPane-first\n" in terminal_text(), "background tab output")
+        workspace.split_button.click()
+        assert terminal.isVisible() and other.isVisible()
+        assert workspace.left.currentWidget() is terminal and workspace.right.currentWidget() is other
+        assert terminal.worker is original_shell and other.worker is other_shell
+        assert "\nPane-second\n" not in terminal_text() and "\nPane-first\n" not in terminal_text(other)
+        wait(lambda: terminal.size[0] < columns and other.size[0] < columns, "both PTYs fit split")
+        workspace.split_button.click()
+        assert workspace.right.count() == 0 and workspace.left.count() == 2
+        assert workspace.current_terminal() is other
+        workspace.left.tabCloseRequested.emit(workspace.left.indexOf(other))
+        wait(other_shell.finished.is_set, "closed only second SSH channel")
+        assert terminal.worker is original_shell and terminal.live and window.session.active
+
+        terminal.send_input("1..300 | ForEach-Object { 'streaming'; Start-Sleep -Milliseconds 300 }\r")
+        wait(lambda: terminal_text().count("\nstreaming\n") >= 2, "live terminal output")
+        window.show_page(window.stack.indexOf(window.files))
         sample = local / "桌面 拖拽.txt"
         sample.write_text("drop", encoding="utf-8")
         tree = window.files.remote.tree
@@ -65,7 +154,7 @@ def check_gui(profile, password, local, workdir, script):
         queue = window.files.transfer_table
         wait(lambda: queue.topLevelItemCount() and queue.topLevelItem(0).text(2) == "已完成", "GUI transfer queue")
         window.show_page(window.stack.indexOf(window.tasks))
-        page = window.tasks
+        page.tabs.setCurrentIndex(0)
         wait(lambda: page.interpreter.count() > 0, "GUI interpreter discovery")
         page.script.setText(script)
         page.cwd.setText(workdir)
@@ -81,6 +170,45 @@ def check_gui(profile, password, local, workdir, script):
         window.show_page(window.stack.indexOf(window.monitor))
         wait(lambda: window.monitor.cpu.value.text() != "—", "GUI monitor")
         assert window.monitor.devices.value.text().isdigit()
+        window.show_page(window.stack.indexOf(page))
+        page.tabs.setCurrentWidget(workspace)
+        assert terminal.worker is original_shell and terminal.live
+        terminal.focus_terminal()
+        terminal_key(Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        wait(lambda: terminal_text().rstrip().endswith(">"), "Ctrl+C returned to PowerShell")
+        python = page.service.runtime.python
+        terminal.send_input(f"& {ps_literal(python)} -i\r")
+        wait(lambda: terminal_text().rstrip().endswith(">>>"), "Python interactive prompt")
+        terminal.send_input("4 * 13\r")
+        wait(lambda: "\n52\n" in terminal_text(), "Python interactive execution")
+        terminal.send_input("exit()\r")
+        wait(lambda: terminal_text().rstrip().endswith(">") and
+             not terminal_text().rstrip().endswith(">>>"), "returned from Python to PowerShell")
+
+        terminal.open_button.click()
+        wait(lambda: terminal.worker is None, "closed terminal channel")
+        assert window.session.active
+        open_terminal()
+        disconnected_shell = terminal.worker
+        workspace.split_button.click()
+        other = workspace.right.currentWidget()
+        wait(lambda: other.live and "PS " in terminal_text(other), "new shell starts in split pane")
+        disconnected_other = other.worker
+        window.disconnect("Test SSH disconnect")
+        wait(lambda: disconnected_shell.finished.is_set() and disconnected_other.finished.is_set(),
+             "disconnect closed all terminal channels")
+        assert workspace.left.count() == 1 and workspace.right.count() == 0
+        assert not terminal.live and not terminal.open_button.isEnabled()
+        window.connect(replace(profile, local_dir=str(local)), password)
+        wait(lambda: window.session is not None, "GUI reconnected")
+        open_terminal()
+        terminal.send_input("exit 0\r")
+        wait(lambda: terminal.worker is None, "PowerShell exit")
+        assert "退出码 0" in terminal.status.text(), terminal.status.text()
+        print("Terminal: Unicode input, history, completion, PTY resize, Python, independent tabs, "
+              "split and merge, parallel transfer/task/monitor, close and reconnect", flush=True)
+
+        page.tabs.setCurrentIndex(0)
         screenshot_root = Path(tempfile.gettempdir()) / "EasyLabSSH-ui"
         screenshot_root.mkdir(exist_ok=True)
         for page, name in ((window.files, "files"), (window.tasks, "tasks"), (window.monitor, "monitor")):
@@ -97,12 +225,21 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--conda", metavar="PYTHON_VERSION")
     parser.add_argument("--gui", action="store_true")
+    parser.add_argument("--saved-login", action="store_true", help="Use the default lab account saved in EasyLabSSH")
     args = parser.parse_args()
-    password = getpass.getpass("Lab SSH password: ")
-    hosts = ProfileStore().known_hosts
+    store = ProfileStore()
+    hosts = store.known_hosts
     profile = Profile()
+    if args.saved_login:
+        profile = next((entry for entry in store.load()
+                        if entry.credential_id == profile.credential_id), profile)
+        password = store.password(profile)
+        if not password:
+            parser.error("No saved password for the default laboratory account")
+    else:
+        password = getpass.getpass("Lab SSH password: ")
     session = Session.connect(profile, password, hosts)
-    workdir = posixpath.join(session.home, "EasyLabSSH-test-" + uuid4().hex[:10])
+    workdir = posixpath.join(session.home, "EasyLabSSH-test-" + uuid4().hex[:10] + " 终端'测试")
     path = windows_path(workdir)
     service = None
     try:

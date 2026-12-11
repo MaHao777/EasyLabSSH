@@ -1,6 +1,9 @@
+import base64
+import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -9,6 +12,73 @@ from pathlib import Path
 from task_state import (
     TERMINAL, effective_state, identifier, read_json, require_absolute, transition, write_json,
 )
+
+JOB_RETENTION_SECONDS = 7 * 24 * 60 * 60
+EXPIRED_PREFIX = ".expired-"
+
+
+def ssh_source_ip():
+    fields = os.environ.get("SSH_CONNECTION", "").split()
+    try:
+        source, _, _, _ = fields
+        address = ipaddress.ip_address(source)
+    except ValueError:
+        raise PermissionError("无法识别当前 SSH 连接的来源 IP。") from None
+    return str(getattr(address, "ipv4_mapped", None) or address)
+
+
+def is_expired(state, cutoff):
+    finished = state.get("finished_at")
+    return state["status"] in TERMINAL and finished is not None and finished < cutoff
+
+
+def owned_task(directory, source_ip):
+    try:
+        state = read_json(directory / "state.json")
+        if state.get("source_ip") == source_ip:
+            state = effective_state(directory, state)
+            if not is_expired(state, time.time() - JOB_RETENTION_SECONDS):
+                return state
+    except FileNotFoundError:
+        pass
+    raise PermissionError("任务不存在或当前来源 IP 无权访问。")
+
+
+def collect_jobs(jobs, cutoff, source_ip=None):
+    if not jobs.is_dir() or jobs.resolve() != jobs:
+        return []
+    result = []
+    for directory in jobs.iterdir():
+        try:
+            pending_removal = directory.name.startswith(EXPIRED_PREFIX)
+            job_id = directory.name[len(EXPIRED_PREFIX):] if pending_removal else directory.name
+            identifier(job_id)
+            if directory.resolve() != directory:
+                continue
+            if pending_removal:
+                shutil.rmtree(directory)
+                continue
+            state = effective_state(directory)
+            if is_expired(state, cutoff):
+                # Rename first so that interrupted deletions remain retryable.
+                expired = directory.rename(jobs / (EXPIRED_PREFIX + job_id))
+                shutil.rmtree(expired)
+            elif source_ip is not None and state.get("source_ip") == source_ip:
+                result.append(state)
+        except (OSError, ValueError, KeyError):
+            continue
+    return result
+
+
+def read_log(directory, offset):
+    offset = max(0, offset)
+    try:
+        with (directory / "output.log").open("rb") as stream:
+            stream.seek(offset)
+            data = stream.read(128 * 1024)
+    except FileNotFoundError:
+        data = b""
+    return offset + len(data), base64.b64encode(data).decode("ascii")
 
 
 def detach(directory):
@@ -53,10 +123,10 @@ def conda_spec(request):
 TASK_TYPES = {"python": python_spec, "conda": conda_spec}
 
 
-def start(root, task_id, request):
-    directory = root / "jobs" / identifier(task_id)
+def start(jobs, task_id, request, source_ip):
+    directory = jobs / identifier(task_id)
     if (directory / "state.json").is_file():
-        return effective_state(directory)
+        return owned_task(directory, source_ip)
     cwd = require_absolute(request["cwd"], directory=True)
     kind = request["kind"]
     if kind not in TASK_TYPES:
@@ -67,7 +137,7 @@ def start(root, task_id, request):
         raise ValueError("Task command exceeds the Windows command-line limit.")
     directory.mkdir()
     now = time.time()
-    state = {"id": task_id, "kind": kind, "name": name, "status": "queued",
+    state = {"id": task_id, "kind": kind, "name": name, "status": "queued", "source_ip": source_ip,
              "cwd": str(cwd), "created_at": now, "updated_at": now}
     write_json(directory / "spec.json", {"argv": argv, "cwd": str(cwd), "environment": environment,
                                          "new_prefix": new_prefix})
@@ -110,24 +180,22 @@ def environments(request):
 
 def dispatch(root, request_id, request):
     action = request["action"]
-    jobs = root / "jobs"
-    jobs.mkdir(exist_ok=True)
-    if action == "start":
-        return start(root, request_id, request)
-    if action == "list":
-        result = []
-        for directory in jobs.iterdir():
-            if not (directory / "state.json").is_file():
-                continue
-            try:
-                result.append(effective_state(directory))
-            except (OSError, ValueError, KeyError):
-                continue
-        return sorted(result, key=lambda state: state["created_at"], reverse=True)
     if action == "environments":
         return environments(request)
+    source_ip = ssh_source_ip()
+    jobs = root / "ip-jobs"
+    if action == "start":
+        jobs.mkdir(exist_ok=True)
+        return start(jobs, request_id, request, source_ip)
+    if action == "list":
+        cutoff = time.time() - JOB_RETENTION_SECONDS
+        collect_jobs(root / "jobs", cutoff)
+        result = collect_jobs(jobs, cutoff, source_ip)
+        return sorted(result, key=lambda state: state["created_at"], reverse=True)
     directory = jobs / identifier(request["id"])
-    state = effective_state(directory)
+    state = owned_task(directory, source_ip)
+    if action == "log":
+        return read_log(directory, request["offset"])
     if action == "stop":
         if state["status"] not in TERMINAL:
             (directory / "stop").touch()
