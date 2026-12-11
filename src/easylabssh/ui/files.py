@@ -111,6 +111,7 @@ class Browser(QFrame):
         self.path.returnPressed.connect(lambda: self.navigate(self.path.text()))
         self.message = QLabel()
         self.message.setObjectName("muted")
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
         self._hidden_rows = []
         self._attributes_incomplete = False
@@ -201,6 +202,7 @@ class Browser(QFrame):
             self.tree.clear()
             file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
             folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+            rows = []
             for entry in entries:
                 try:
                     modified = datetime.fromtimestamp(entry.modified).strftime("%Y-%m-%d %H:%M")
@@ -210,9 +212,10 @@ class Browser(QFrame):
                 row.setData(0, ROLE, entry)
                 row.setToolTip(0, entry.path)
                 row.setIcon(0, folder_icon if entry.directory else file_icon)
-                self.tree.addTopLevelItem(row)
+                rows.append(row)
                 if entry.hidden:
                     self._hidden_rows.append(row)
+            self.tree.addTopLevelItems(rows)
             self.pending = False
             self.tree.setEnabled(True)
             self._update_visibility()
@@ -223,7 +226,11 @@ class Browser(QFrame):
                 self.tree.setEnabled(True)
                 self.message.setText(f"无法读取目录 · {error}")
 
-        self.workers.run(lambda: service.list(self.remote, path), done, failed)
+        def read():
+            if ticket == self.sequence:
+                return service.list(self.remote, path)
+
+        self.workers.run(read, done, failed)
 
     def _update_visibility(self):
         show = self.show_hidden.isChecked()

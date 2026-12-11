@@ -37,12 +37,18 @@ class Jobs:
 
 
 class Server:
+    def __init__(self):
+        self.requests = []
+        self.drive_requests = 0
+
     def remote_drives(self):
+        self.drive_requests += 1
         return ["C:\\", "D:\\", "E:\\"]
 
-    def list(self, remote, value):
+    def list(self, remote, value, *, folders_only=False):
         assert remote
         path = remote_path(value, "/C:/home")
+        self.requests.append((path, folders_only))
         if path == "/D:/":
             raise PermissionError("访问被拒绝")
         children = {
@@ -125,6 +131,26 @@ def test_old_previews_errors_hidden_filter_and_disconnect(remote):
     browser.bind(None)
     jobs.flush()
     assert not jump.isVisible() and not browser.current
+
+
+def test_queued_reads_skip_superseded_directories_and_closed_popups(remote):
+    browser, jobs = remote
+    server = browser.service
+    browser.quick.click()
+    browser.jump.hide()
+    jobs.flush()
+    assert not server.drive_requests
+    browser.quick.click()
+    jobs.finish()
+    browser.jump.places.setCurrentRow(1)
+    browser.jump.places.setCurrentRow(2)
+    jobs.flush()
+    assert server.requests == [("/C:/home", False), ("/E:/", True)]
+    browser.jump.hide()
+    browser.navigate("/D:/")
+    browser.navigate("/C:/home/work")
+    jobs.flush()
+    assert server.requests[2:] == [("/C:/home/work", False)]
 
 
 def test_typing_during_remote_load_keeps_query_and_correct_status(remote):

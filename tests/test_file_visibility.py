@@ -15,6 +15,7 @@ class DirectorySession:
     def __init__(self, hidden):
         self.hidden = hidden
         self.queries = []
+        self.read_aheads = []
         self.names = ["Share", "$RECYCLE.BIN", "Users", "System Volume Information", ".git", "实验"]
 
     def sftp(self):
@@ -23,6 +24,10 @@ class DirectorySession:
     def listdir_attr(self, path):
         return [SimpleNamespace(filename=name, st_mode=stat.S_IFDIR, st_size=0, st_mtime=0)
                 for name in self.names]
+
+    def listdir_iter(self, path, read_aheads):
+        self.read_aheads.append(read_aheads)
+        return iter(self.listdir_attr(path))
 
     def json(self, source):
         self.queries.append(source)
@@ -58,6 +63,24 @@ def test_remote_attributes_are_queried_once_with_a_literal_path():
     assert "-Attributes Hidden,System" in query
 
 
+def test_unsupported_metadata_channel_falls_back_to_a_literal_query():
+    session = DirectorySession(["实验"])
+
+    def unavailable(path):
+        raise EOFError
+
+    session.directory_metadata = SimpleNamespace(query=unavailable)
+    _, entries = FileService(session).list(True, "E:/[lab]/O’Brien")
+    assert {e.name for e in entries if e.hidden} == {"实验"}
+    assert r"-LiteralPath 'E:\[lab]\O’’Brien'" in session.queries[0]
+
+
+@pytest.mark.parametrize("drives", [["C:\\", "\\\\share\\path"], [1], "D:\\", ["C:\\temp"]])
+def test_rejects_non_drive_paths_in_remote_drive_responses(drives):
+    with pytest.raises(ValueError):
+        FileService(DirectorySession(drives)).remote_drives()
+
+
 def test_attribute_failure_keeps_sftp_access_and_only_hides_known_root_directories():
     session = DirectorySession(None)
     service = FileService(session)
@@ -77,6 +100,35 @@ def test_download_manifest_does_not_filter_or_query_hidden_names():
     manifest = FileService(session)._manifest(parent, (), scan, lambda: False)
     assert {path for _, path in manifest if path} == {(name,) for name in session.names}
     assert not session.queries
+    assert not session.read_aheads
+
+
+def test_remote_browsing_pipelines_bounded_reads_and_filters_regular_files():
+    session = DirectorySession(["实验"])
+    items = session.listdir_attr("/E:/")
+    items[1].st_mode = stat.S_IFREG
+    session.listdir_attr = lambda path: items
+    _, entries = FileService(session).list(True, "E:/", folders_only=True)
+    assert len(session.read_aheads) == 1 and 1 < session.read_aheads[0] <= 16
+    assert {e.name for e in entries} == set(session.names) - {items[1].filename}
+    assert [e.name for e in entries if e.hidden] == ["实验"]
+
+
+@pytest.mark.parametrize("name", ["../other", r"..\other", "/C:/outside", "sub/name", "file:stream"])
+def test_sftp_cannot_supply_a_path_instead_of_a_name(name):
+    session = DirectorySession([])
+    session.names = [name]
+    with pytest.raises(ValueError):
+        FileService(session).list(True, "E:/")
+
+
+def test_local_preview_only_returns_folders_and_observes_changes(tmp_path):
+    (tmp_path / "notes.txt").touch()
+    (tmp_path / "folder").mkdir()
+    service = FileService()
+    assert [e.name for e in service.list(False, str(tmp_path), folders_only=True)[1]] == ["folder"]
+    (tmp_path / "folder").rename(tmp_path / "renamed")
+    assert [e.name for e in service.list(False, str(tmp_path), folders_only=True)[1]] == ["renamed"]
 
 
 @pytest.fixture

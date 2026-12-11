@@ -9,6 +9,7 @@ from pathlib import Path
 
 import paramiko
 
+from .directory_metadata import DirectoryMetadata
 from .paths import remote_path, windows_path
 
 
@@ -27,7 +28,8 @@ class AskHostPolicy(paramiko.MissingHostKeyPolicy):
 
 
 def ps_literal(value):
-    return "'" + str(value).replace("'", "''") + "'"
+    # Windows PowerShell also treats typographic single quotes as delimiters.
+    return "'" + "".join(c * 2 if c in "'\u2018\u2019\u201a\u201b" else c for c in str(value)) + "'"
 
 
 def remote_error(data):
@@ -48,6 +50,7 @@ class Session:
         self.client = client
         self.profile = profile
         self._closed = threading.Event()
+        self.directory_metadata = DirectoryMetadata(self._channel)
         self.home = None
 
     @classmethod
@@ -194,3 +197,4 @@ class Session:
     def close(self):
         self._closed.set()
         self.client.close()
+        self.directory_metadata.close()

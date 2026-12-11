@@ -31,7 +31,7 @@ class DirectoryJump(QFrame):
         self.places.setFixedWidth(112)
         self.places.setMouseTracking(True)
         self.places.setAccessibleName("最近访问和盘符")
-        self.hover = QTimer(self, singleShot=True, interval=150)
+        self.hover = QTimer(self, singleShot=True, interval=55)
         self.hover.timeout.connect(self._hover_place)
         self.places.itemEntered.connect(lambda _: self.hover.start())
         self.places.currentItemChanged.connect(self._preview)
@@ -133,10 +133,14 @@ class DirectoryJump(QFrame):
             if generation == self.generation:
                 self.status.setText(f"无法读取盘符 · {error}")
 
-        def local_drives():
+        def drives():
+            if generation != self.generation:
+                return
+            if self.remote:
+                return service.remote_drives()
             return [QDir.toNativeSeparators(d.absoluteFilePath()) for d in QDir.drives()]
 
-        self.workers.run(service.remote_drives if self.remote else local_drives, loaded, failed)
+        self.workers.run(drives, loaded, failed)
 
     def hideEvent(self, event):
         self.hover.stop()
@@ -224,7 +228,12 @@ class DirectoryJump(QFrame):
             else:
                 self.status.setText(f"无法读取文件夹 · {error}")
 
-        self.workers.run(lambda: service.list(remote, path), done, failed)
+        def read():
+            # A rapid drive change can invalidate a job before a worker starts.
+            if generation == self.generation:
+                return service.list(remote, path, folders_only=True)
+
+        self.workers.run(read, done, failed)
 
     def _filter(self):
         if not self.folders.topLevelItemCount():
