@@ -42,6 +42,11 @@ class LocalFiles(paramiko.SFTPServerInterface):
         with os.scandir(base) as scan:
             return [paramiko.SFTPAttributes.from_stat(i.stat(follow_symlinks=False), i.name) for i in scan]
 
+    def canonicalize(self, path):
+        if path == ".":
+            return sftp_path(str(self.root / "a"))
+        return super().canonicalize(path)
+
 
 class Loopback(paramiko.ServerInterface):
     def __init__(self, root, key):
@@ -124,6 +129,7 @@ def run_powershell(channel, encoded):
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            env=dict(os.environ, SSH_CONNECTION="192.0.2.10 50100 192.0.2.1 22"),
             creationflags=subprocess.CREATE_NO_WINDOW,
         ) as proc,
     ):
@@ -134,7 +140,7 @@ def run_powershell(channel, encoded):
 
 
 @contextmanager
-def pair(root, rtt):
+def pair(root, rtt, files=LocalFiles):
     a, b = socket.socketpair()
     if rtt:
         a, b = DelayedSocket(a, rtt), DelayedSocket(b, rtt)
@@ -142,7 +148,7 @@ def pair(root, rtt):
         key = paramiko.ECDSAKey.generate()
         user_key = paramiko.ECDSAKey.generate()
         server.add_server_key(key)
-        server.set_subsystem_handler("sftp", paramiko.SFTPServer, LocalFiles)
+        server.set_subsystem_handler("sftp", paramiko.SFTPServer, files)
         server.start_server(event=threading.Event(), server=Loopback(root, user_key))
         client.connect(hostkey=key, username="benchmark", pkey=user_key)
         session = Session(SimpleNamespace(get_transport=lambda: client, close=client.close), Profile())
@@ -202,7 +208,7 @@ def benchmark(tmp, count, rtt):
     def bind(session):
         service = Sandbox(session)
         sample("cold", lambda: browser.bind(service, session.home), lambda: browser.ready)
-        assert browser.tree.topLevelItemCount() == 128 and len(browser._hidden_rows) == 1
+        assert browser.message.text() == "127 项 · 已隐藏 1 项"
 
     for _ in range(count - 1):
         with pair(root, rtt) as session:

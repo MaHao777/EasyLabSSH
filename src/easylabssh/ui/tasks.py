@@ -218,20 +218,19 @@ class TasksPage(QWidget):
         self.tabs.addTab(self.terminal, "交互终端")
         self.tabs.setCornerWidget(self.terminal.toolbar)
         self.terminal.toolbar.hide()
-        self.tabs.currentChanged.connect(
-            lambda index: self.terminal.toolbar.setVisible(self.tabs.widget(index) is self.terminal)
-        )
+        self.tabs.currentChanged.connect(self.change_tab)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.tabs)
-        timer = QTimer(self)
-        timer.timeout.connect(self.tick)
-        timer.start(2500)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(2500)
         self.bind(None)
 
     def bind(self, session):
         self.terminal.bind(session)
         self.service = TaskService(session) if session else None
+        self._last_rows = None
         self.busy = self.action_busy = self.env_busy = False
         self.focus_task = None
         self.interpreter.clear()
@@ -261,13 +260,20 @@ class TasksPage(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self.service:
-            QTimer.singleShot(0, self.poll)
+        QTimer.singleShot(0, self.refresh_visible_tasks)
+
+    def change_tab(self, index):
+        self.terminal.toolbar.setVisible(self.tabs.widget(index) is self.terminal)
+        self.refresh_visible_tasks()
+
+    def refresh_visible_tasks(self):
+        if self.isVisible() and self.service and self.tabs.currentWidget() is not self.terminal:
+            self.poll()
             if self.interpreter.count() == 0:
-                QTimer.singleShot(0, self.load_environments)
+                self.load_environments()
 
     def tick(self):
-        if self.isVisible() and self.service:
+        if self.isVisible() and self.service and self.tabs.currentWidget() is not self.terminal:
             for i in range(self.table.topLevelItemCount()):
                 row = self.table.topLevelItem(i)
                 row.setText(3, duration(row.data(0, ROLE)))
@@ -399,6 +405,9 @@ class TasksPage(QWidget):
     def select_task(self, current, refresh=True):
         state = current.data(0, ROLE) if current else None
         task_id = state["id"] if state else None
+        interval = 1250 if state and state["status"] not in TERMINAL else 2500
+        if self.timer.interval() != interval:
+            self.timer.setInterval(interval)
         if task_id != self.log_task:
             self.log_task = task_id
             self.log_epoch += 1
@@ -426,16 +435,12 @@ class TasksPage(QWidget):
         self.busy = True
         task_id, epoch, offset = self.log_task, self.log_epoch, self.offset
 
-        def query():
-            tasks = service.list()
-            log = service.log(task_id, offset) if task_id and any(row["id"] == task_id for row in tasks) else None
-            return tasks, log
-
         def done(result):
             if self.service is not service:
                 return
             self.busy = False
             if isinstance(result, Exception):
+                self._last_rows = None
                 self.status.setText(f"任务查询失败 · {result}")
                 return
             tasks, chunk = result
@@ -450,9 +455,12 @@ class TasksPage(QWidget):
             if (self.log_task and epoch != self.log_epoch) or (chunk and len(chunk[1]) == 128 * 1024):
                 QTimer.singleShot(0, self.poll)
 
-        self.workers.run(query, done, done)
+        self.workers.run(lambda: service.poll(task_id, offset), done, done)
 
     def update_rows(self, tasks):
+        if self.focus_task is None and self._last_rows == tasks:
+            return False
+        self._last_rows = tasks
         previous = {row.data(0, ROLE)["id"]: row.data(0, ROLE)["status"]
                     for i in range(self.table.topLevelItemCount())
                     if (row := self.table.topLevelItem(i))}

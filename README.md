@@ -57,6 +57,8 @@ python train.py --epochs 50 --data "D:\Datasets\images v2"
 
 点击 **任务详情** 可复制脚本路径、运行目录、解释器、参数、开始时间、任务 ID 和启动进程 PID。部分 Windows 虚拟环境会另启进程执行脚本，此时显示的是启动器 PID。旧版任务可能缺少 PID。
 
+查看运行中任务时，任务记录和选中日志通常每 1.25 秒一起查询。切到交互终端后暂停后台任务列表的定时刷新，返回后台任务时立即查询。
+
 搜索范围限于通过 EasyLabSSH 提交的 Python 后台任务。客户端按远端账户、工作目录和 SSH 来源 IP 筛选任务。更换网络或 VPN 可能改变来源 IP。共用账户和同一网络出口的用户可能看到彼此的任务、参数和日志，也可以停止这些任务。需要独立权限时，请使用不同的 Windows 账户。
 
 ### 什么时候使用交互终端
@@ -97,6 +99,8 @@ python -m venv .venv
 构建产物位于 `dist\`。打包检查会校验 ZIP 内容、远端脚本和终端资源，并在独立目录中启动和关闭程序。
 
 在 Windows 上运行 `.\.venv\Scripts\python.exe tests\benchmark_browsing.py --rounds 20 --rtt-ms 20` 可测量目录浏览延迟。测试使用临时目录、回环 SSH/SFTP 和本机 Windows PowerShell，不读取保存的服务器登录信息。去掉 `--rtt-ms 20` 可测量不额外添加网络延迟的情况。
+
+运行 `.\.venv\Scripts\python.exe tests\benchmark_responsiveness.py --rounds 20 --rtt-ms 20` 可测量大目录首屏、认证后首次目录和任务日志查询。测量口径见 [第二轮响应速度报告](docs/responsiveness.md)。
 
 <details>
 <summary>在自己的 Windows SSH 主机上运行集成测试</summary>

@@ -58,6 +58,12 @@ class DirectoryMetadata:
         with self._lock:
             self._discard()
 
+    def warm_up(self):
+        # Launch the fixed script but don't enumerate drives or read any path.
+        # The first query takes the same lock and supplies the first input line.
+        with self._request():
+            pass
+
     def _expire(self):
         with self._lock:
             if self._idle is threading.current_thread():

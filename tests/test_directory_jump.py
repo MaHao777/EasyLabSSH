@@ -85,7 +85,7 @@ def names(jump):
 
 def test_hover_expand_and_choose_only_commits_final_directory(remote):
     browser, jobs = remote
-    browser.tree.setCurrentItem(browser.tree.topLevelItem(0))
+    browser.tree.setCurrentIndex(browser.tree.model().index(0, 0))
     browser.quick.click()
     jump = browser.jump
     jobs.flush()

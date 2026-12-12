@@ -68,8 +68,7 @@ class Session:
                            auth_timeout=12, channel_timeout=10, allow_agent=not password,
                            look_for_keys=not password)
             client.get_transport().set_keepalive(20)
-            with session.sftp() as sftp:
-                session.home = sftp.normalize(".")
+            session._resolve_home()
             return session
         except BaseException:
             session.close()
@@ -81,15 +80,31 @@ class Session:
         return not self._closed.is_set() and transport is not None and transport.is_active()
 
     def _channel(self, timeout=12):
-        if not self.active:
+        transport = self.client.get_transport()
+        if self._closed.is_set() or not transport or not transport.is_active():
             raise ConnectionError("SSH 已断开，请重新连接。")
-        channel = self.client.get_transport().open_session(timeout=timeout)
+        channel = transport.open_session(timeout=timeout)
         channel.settimeout(timeout)
         return channel
 
+    def _resolve_home(self):
+        with self.sftp(warm_metadata=True) as sftp:
+            self.home = sftp.normalize(".")
+
+    def _warm_metadata(self):
+        try:
+            self.directory_metadata.warm_up()
+        except (OSError, EOFError, paramiko.SSHException):
+            # An optional channel must never determine whether login succeeds.
+            # DirectoryMetadata already handles retries and the fallback period.
+            pass
+
     @contextmanager
-    def sftp(self):
+    def sftp(self, *, warm_metadata=False):
         with self._channel() as channel:
+            if warm_metadata:
+                # Reserve the required SFTP channel first on session-limited hosts.
+                threading.Thread(target=self._warm_metadata, daemon=True).start()
             deadline = threading.Timer(12, channel.close)
             deadline.daemon = True
             deadline.start()

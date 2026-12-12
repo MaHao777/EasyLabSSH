@@ -4,11 +4,14 @@ import os
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import MagicMock
 
+import paramiko
 import pytest
 
 from easylabssh.directory_metadata import COMMAND, DirectoryMetadata
-from easylabssh.ssh import ps_literal
+from easylabssh.ssh import Session, ps_literal
+from easylabssh.storage import Profile
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell and file attributes")
@@ -39,6 +42,9 @@ class Channel:
 
     def set_combine_stderr(self, enabled):
         assert enabled
+
+    def settimeout(self, timeout):
+        assert timeout > 0
 
     def sendall(self, data):
         assert not self.closed
@@ -166,3 +172,61 @@ def test_deadline_aborts_a_stalled_channel(monkeypatch):
 
 def test_one_shot_literals_quote_all_single_quote_delimiters():
     assert ps_literal("x'‘’‚‛$y") == "'x''‘‘’’‚‚‛‛$y'"
+
+
+@pytest.mark.parametrize("allow_channel", [True, False])
+def test_login_reserves_sftp_before_background_metadata_start(tmp_path, monkeypatch, allow_channel):
+    client = MagicMock()
+    wire = client.get_transport.return_value
+    sftp_channel = MagicMock()
+    sftp = MagicMock()
+    sftp.__enter__.return_value = sftp
+    started, release = threading.Event(), threading.Event()
+    channel = Channel(b'["hidden"]\n')
+    original = channel.exec_command
+
+    def start(command):
+        original(command)
+        started.set()
+        assert release.wait(3)
+
+    def open_session(timeout):
+        if wire.open_session.call_count == 1:
+            return sftp_channel
+        if not allow_channel:
+            started.set()
+            raise paramiko.SSHException("channel limit")
+        return channel
+
+    def normalize(path):
+        assert path == "." and started.wait(2)
+        return "/C:/home"
+
+    channel.exec_command = start
+    wire.open_session.side_effect = open_session
+    sftp.normalize.side_effect = normalize
+    monkeypatch.setattr(paramiko, "SSHClient", lambda: client)
+    monkeypatch.setattr(paramiko, "SFTPClient", lambda channel: sftp)
+    try:
+        session = Session.connect(Profile(host="test"), "", tmp_path / "known_hosts")
+        assert session.home == "/C:/home"
+        assert not channel.sent
+        release.set()
+        if allow_channel:
+            assert session.directory_metadata.query("C:\\home") == ["hidden"]
+            assert channel.commands == [COMMAND]
+        assert wire.open_session.call_count == 2
+        session.close()
+        if allow_channel:
+            assert channel.closed
+    finally:
+        release.set()
+
+
+def test_failed_authentication_does_not_open_metadata_channel(tmp_path, monkeypatch):
+    client = MagicMock()
+    client.connect.side_effect = paramiko.AuthenticationException()
+    monkeypatch.setattr(paramiko, "SSHClient", lambda: client)
+    with pytest.raises(paramiko.AuthenticationException):
+        Session.connect(Profile(host="test"), "bad", tmp_path / "known_hosts")
+    client.get_transport.return_value.open_session.assert_not_called()

@@ -5,12 +5,14 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, Qt, Signal
+from PySide6.QtCore import (
+    QAbstractTableModel, QItemSelection, QItemSelectionModel, QMimeData, QModelIndex, Qt, Signal,
+)
 from PySide6.QtGui import QDrag, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSplitter,
-    QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QStyle, QTableView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..files import FileService, TransferCancelled
@@ -28,28 +30,114 @@ def bytes_label(value):
         value /= 1024
 
 
-class FileTree(QTreeWidget):
+class FileModel(QAbstractTableModel):
+    headers = ("名称", "大小", "修改时间")
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.file_icon = view.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+        self.folder_icon = view.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        self.replace([], False)
+
+    def replace(self, entries, show_hidden):
+        self.all_entries = entries
+        self.public = [e for e in entries if not e.hidden]
+        self.incomplete = any(e.hidden is None for e in entries)
+        self.set_visibility(show_hidden)
+
+    def set_visibility(self, show_hidden):
+        self.beginResetModel()
+        self.rows = self.all_entries if show_hidden else self.public
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.headers)
+
+    def headerData(self, section, orientation, role):
+        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
+            return self.headers[section]
+
+    def flags(self, index):
+        flags = super().flags(index)
+        if index.isValid() and not self.rows[index.row()].link:
+            flags |= Qt.ItemFlag.ItemIsDragEnabled
+        return flags
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or index.row() >= len(self.rows):
+            return None
+        entry = self.rows[index.row()]
+        if role == ROLE:
+            return entry
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return entry.path
+        if role == Qt.ItemDataRole.DecorationRole and index.column() == 0:
+            return self.folder_icon if entry.directory else self.file_icon
+        if role == Qt.ItemDataRole.DisplayRole:
+            if index.column() == 0:
+                return entry.name
+            if index.column() == 1:
+                return "—" if entry.directory else bytes_label(entry.size)
+            try:
+                return datetime.fromtimestamp(entry.modified).strftime("%Y-%m-%d %H:%M")
+            except (ValueError, OSError, OverflowError):
+                return "—"
+
+
+class FileTree(QTableView):
     dropped = Signal(list, str)
 
     def __init__(self, remote, drag):
         super().__init__()
         self.remote = remote
-        self.setRootIsDecorated(False)
+        self.setModel(FileModel(self))
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(self.fontMetrics().height() + 12)
         self.setAlternatingRowColors(True)
-        self.setUniformRowHeights(True)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection if drag else
                               QAbstractItemView.SelectionMode.SingleSelection)
         self.setDragEnabled(drag)
         self.setAcceptDrops(drag)
         self.setDropIndicatorShown(drag)
-        self.setHeaderLabels(["名称", "大小", "修改时间"])
-        self.header().setStretchLastSection(False)
-        self.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.setColumnWidth(1, 80)
         self.setColumnWidth(2, 130)
 
     def entries(self):
-        return [item.data(0, ROLE) for item in self.selectedItems()]
+        return [index.data(ROLE) for index in self.selectionModel().selectedRows()]
+
+    def show_hidden(self, show):
+        model = self.model()
+        if len(model.public) == len(model.all_entries):
+            return
+        # A reset changes row numbers. Restore only entries still in the view.
+        current = self.currentIndex().data(ROLE)
+        selected = {e.path for e in self.entries()}
+        self.clearSelection()
+        model.set_visibility(show)
+        if current is None and not selected:
+            return
+        selection = QItemSelection()
+        start = None
+        for row, entry in enumerate(model.rows):
+            if entry is current:
+                self.selectionModel().setCurrentIndex(
+                    model.index(row, 0), QItemSelectionModel.SelectionFlag.NoUpdate)
+            if entry.path in selected:
+                if start is None:
+                    start = row
+            elif start is not None:
+                selection.select(model.index(start, 0), model.index(row - 1, 2))
+                start = None
+        if start is not None:
+            selection.select(model.index(start, 0), model.index(model.rowCount() - 1, 2))
+        self.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.Select)
 
     def startDrag(self, supported_actions):
         paths = [entry.path for entry in self.entries() if not entry.link]
@@ -61,10 +149,13 @@ class FileTree(QTreeWidget):
         drag.setMimeData(mime)
         drag.exec(Qt.DropAction.CopyAction)
 
+    def _from_peer(self, event):
+        source = event.source()
+        return (isinstance(source, FileTree) and source.remote != self.remote
+                and event.mimeData().hasFormat(MIME))
+
     def _accepts(self, event):
-        return ((event.mimeData().hasFormat(MIME) and isinstance(event.source(), FileTree)
-                 and event.source().remote != self.remote)
-                or (self.remote and event.mimeData().hasUrls()))
+        return self._from_peer(event) or (self.remote and event.mimeData().hasUrls())
 
     def dragEnterEvent(self, event):
         if self.isEnabled() and self._accepts(event):
@@ -76,16 +167,15 @@ class FileTree(QTreeWidget):
         self.dragEnterEvent(event)
 
     def dropEvent(self, event):
-        if not self._accepts(event):
+        if not self.isEnabled() or not self._accepts(event):
             event.ignore()
             return
         mime = event.mimeData()
-        if mime.hasFormat(MIME):
+        if self._from_peer(event):
             paths = json.loads(bytes(mime.data(MIME)))
         else:
             paths = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
-        item = self.itemAt(event.position().toPoint())
-        entry = item.data(0, ROLE) if item else None
+        entry = self.indexAt(event.position().toPoint()).data(ROLE)
         destination = entry.path if entry and entry.directory and not entry.link else ""
         if paths:
             self.dropped.emit(paths, destination)
@@ -113,11 +203,10 @@ class Browser(QFrame):
         self.message.setObjectName("muted")
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
-        self._hidden_rows = []
-        self._attributes_incomplete = False
         self.show_hidden = QCheckBox("显示隐藏文件")
         self.show_hidden.setToolTip("显示具有 Windows 隐藏或系统属性的文件和文件夹")
-        self.show_hidden.toggled.connect(self._update_visibility)
+        self.show_hidden.toggled.connect(self.tree.show_hidden)
+        self.show_hidden.toggled.connect(self._update_count)
         title = QLabel("服务器文件" if remote else "本地文件")
         title.setObjectName("section")
         self.up = QPushButton("上级")
@@ -162,7 +251,7 @@ class Browser(QFrame):
         footer.addWidget(self.message, 1)
         footer.addWidget(self.show_hidden)
         layout.addLayout(footer)
-        self.tree.itemDoubleClicked.connect(self.open_item)
+        self.tree.doubleClicked.connect(self.open_item)
 
     def bind(self, service, initial=""):
         self.sequence += 1
@@ -171,8 +260,8 @@ class Browser(QFrame):
         self.initial = initial
         self.current = ""
         self.pending = self.mutating = False
-        self._hidden_rows.clear()
-        self.tree.clear()
+        self.tree.clearSelection()
+        self.tree.model().replace([], False)
         self.show_hidden.setChecked(False)
         self.path.clear()
         self.setEnabled(service is not None)
@@ -188,6 +277,7 @@ class Browser(QFrame):
         ticket = self.sequence
         service = self.service
         self.pending = True
+        self.tree.clearSelection()
         self.tree.setEnabled(False)
         self.message.setText("正在读取目录…")
 
@@ -197,28 +287,11 @@ class Browser(QFrame):
             self.current, entries = result
             self.jump.remember(self.current)
             self.path.setText(self.current)
-            self._hidden_rows.clear()
-            self._attributes_incomplete = any(entry.hidden is None for entry in entries)
-            self.tree.clear()
-            file_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
-            folder_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
-            rows = []
-            for entry in entries:
-                try:
-                    modified = datetime.fromtimestamp(entry.modified).strftime("%Y-%m-%d %H:%M")
-                except (ValueError, OSError, OverflowError):
-                    modified = "—"
-                row = QTreeWidgetItem([entry.name, "—" if entry.directory else bytes_label(entry.size), modified])
-                row.setData(0, ROLE, entry)
-                row.setToolTip(0, entry.path)
-                row.setIcon(0, folder_icon if entry.directory else file_icon)
-                rows.append(row)
-                if entry.hidden:
-                    self._hidden_rows.append(row)
-            self.tree.addTopLevelItems(rows)
+            self.tree.model().replace(entries, self.show_hidden.isChecked())
+            self.tree.scrollToTop()
             self.pending = False
             self.tree.setEnabled(True)
-            self._update_visibility()
+            self._update_count()
 
         def failed(error):
             if ticket == self.sequence:
@@ -232,23 +305,16 @@ class Browser(QFrame):
 
         self.workers.run(read, done, failed)
 
-    def _update_visibility(self):
-        show = self.show_hidden.isChecked()
-        for row in self._hidden_rows:
-            if not show:
-                row.setSelected(False)
-            row.setHidden(not show)
-        current = self.tree.currentItem()
-        if current is not None and current.isHidden():
-            self.tree.selectionModel().clearCurrentIndex()
+    def _update_count(self):
         if self.pending or self.mutating or not self.current:
             return
-        total = self.tree.topLevelItemCount()
-        hidden = 0 if show else len(self._hidden_rows)
+        model = self.tree.model()
+        total = len(model.all_entries)
+        hidden = total - model.rowCount()
         message = f"{total - hidden:,} 项" if total else "此文件夹为空。"
         if hidden:
             message += f" · 已隐藏 {hidden:,} 项"
-        if self._attributes_incomplete and not show:
+        if model.incomplete and not self.show_hidden.isChecked():
             message += " · 部分隐藏属性无法读取"
         self.message.setText(message)
 
@@ -261,8 +327,10 @@ class Browser(QFrame):
         if self.service and not self.mutating:
             self.jump.open_for(self.service, self.current, self.show_hidden.isChecked())
 
-    def open_item(self, item, _column):
-        entry = item.data(0, ROLE)
+    def open_item(self, index):
+        entry = index.data(ROLE)
+        if not self.ready or entry is None:
+            return
         if entry.directory:
             self.navigate(entry.path)
         else:
@@ -334,9 +402,9 @@ class RemoteScriptDialog(QDialog):
         choose = buttons.addButton("选择", QDialogButtonBox.ButtonRole.AcceptRole)
         choose.setEnabled(False)
         buttons.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
-        buttons.accepted.connect(lambda: self.select(self.browser.tree.entries()[0]))
+        buttons.accepted.connect(self.select_current)
         buttons.rejected.connect(self.reject)
-        self.browser.tree.itemSelectionChanged.connect(
+        self.browser.tree.selectionModel().selectionChanged.connect(
             lambda: choose.setEnabled(any(self.valid(entry) for entry in self.browser.tree.entries())))
         layout = QVBoxLayout(self)
         layout.addWidget(self.browser)
@@ -347,8 +415,13 @@ class RemoteScriptDialog(QDialog):
     def valid(entry):
         return not entry.directory and entry.name.lower().endswith((".py", ".pyw"))
 
+    def select_current(self):
+        entries = self.browser.tree.entries()
+        if entries:
+            self.select(entries[0])
+
     def select(self, entry):
-        if self.valid(entry):
+        if self.browser.ready and self.valid(entry):
             self.selected = entry.path
             self.accept()
 

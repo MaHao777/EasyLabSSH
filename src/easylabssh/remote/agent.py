@@ -84,7 +84,8 @@ def collect_jobs(jobs, cutoff, source_ip=None):
                 # Rename first so that interrupted deletions remain retryable.
                 expired = directory.rename(jobs / (EXPIRED_PREFIX + job_id))
                 shutil.rmtree(expired)
-            elif source_ip is not None and state.get("source_ip") == source_ip:
+            elif (source_ip is not None and state.get("source_ip") == source_ip
+                  and state.get("id") == job_id):
                 if state.get("kind") == "python" and state["status"] == "running":
                     state.update(python_details(directory))
                 result.append(state)
@@ -95,8 +96,11 @@ def collect_jobs(jobs, cutoff, source_ip=None):
 
 def read_log(directory, offset):
     offset = max(0, offset)
+    path = directory / "output.log"
+    if path.resolve() != path:
+        raise PermissionError("不允许通过链接读取任务日志。")
     try:
-        with (directory / "output.log").open("rb") as stream:
+        with path.open("rb") as stream:
             stream.seek(offset)
             data = stream.read(128 * 1024)
     except FileNotFoundError:
@@ -210,11 +214,26 @@ def dispatch(root, request_id, request):
     if action == "start":
         jobs.mkdir(exist_ok=True)
         return start(jobs, request_id, request, source_ip)
-    if action == "list":
+    if action in ("list", "poll"):
+        if action == "poll":
+            task_id = request["id"]
+            if task_id is not None:
+                identifier(task_id)
+            offset = request["offset"]
+            if type(offset) is not int or not 0 <= offset < 2**63:
+                raise ValueError("Invalid log offset")
         cutoff = time.time() - JOB_RETENTION_SECONDS
         collect_jobs(root / "jobs", cutoff)
         result = collect_jobs(jobs, cutoff, source_ip)
-        return sorted(result, key=lambda state: state["created_at"], reverse=True)
+        result.sort(key=lambda state: state["created_at"], reverse=True)
+        if action == "list":
+            return result
+        # Only open a log after matching the requested ID against a live,
+        # visible record whose ID also matches its verified directory name.
+        chunk = None
+        if task_id and any(state["id"] == task_id for state in result):
+            chunk = read_log(jobs / task_id, offset)
+        return result, chunk
     directory = jobs / identifier(request["id"])
     state = owned_task(directory, source_ip)
     if action == "log":
@@ -228,16 +247,22 @@ def dispatch(root, request_id, request):
 
 def main():
     root = require_absolute(sys.argv[1], directory=True)
-    request_id = identifier(sys.argv[2])
-    request_file = root / "requests" / (request_id + ".json")
+    request_file = None
     try:
-        request = read_json(request_file)
+        if len(sys.argv) == 5 and sys.argv[2] == "poll":
+            request_id = None
+            request = {"action": "poll", "id": None if sys.argv[3] == "-" else sys.argv[3],
+                       "offset": int(sys.argv[4])}
+        else:
+            request_id = identifier(sys.argv[2])
+            request_file = root / "requests" / (request_id + ".json")
+            request = read_json(request_file)
         result = {"result": dispatch(root, request_id, request)}
     except Exception as error:
         result = {"error": str(error)}
     finally:
-        if request_file.exists():
-            request_file.unlink()
+        if request_file is not None:
+            request_file.unlink(missing_ok=True)
     print(json.dumps(result, ensure_ascii=True))
 
 

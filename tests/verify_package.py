@@ -37,7 +37,7 @@ def verify(archive):
         app = root / "EasyLabSSH"
         with ZipFile(archive) as package:
             assert package.testzip() is None, "Corrupt ZIP entry"
-            for name in ("README.md", "docs/images/tasks.png"):
+            for name in ("README.md", "docs/images/tasks.png", "docs/responsiveness.md"):
                 assert package.read(f"EasyLabSSH/{name}") == Path(name).read_bytes(), name
             for name in ("agent.py", "task_runner.py", "task_state.py"):
                 file = f"EasyLabSSH/_internal/easylabssh/remote/{name}"

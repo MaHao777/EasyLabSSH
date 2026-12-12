@@ -140,9 +140,8 @@ def app(monkeypatch):
 
 
 def visible_names(browser):
-    tree = browser.tree
-    rows = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
-    return [row.text(0) for row in rows if not row.isHidden()]
+    model = browser.tree.model()
+    return [model.index(i, 0).data() for i in range(model.rowCount())]
 
 
 @pytest.mark.parametrize("manage", [True, False])
@@ -162,11 +161,11 @@ def test_browser_toggles_cached_entries_and_drops_hidden_selection(app, manage):
     browser.show_hidden.click()
     assert visible_names(browser) == ["$RECYCLE.BIN", "Share", "System Volume Information", "Users"]
     assert browser.message.text() == "4 项"
-    browser.tree.setCurrentItem(browser.tree.topLevelItem(0))
+    browser.tree.setCurrentIndex(browser.tree.model().index(0, 0))
     assert browser.tree.entries()[0].name == "$RECYCLE.BIN"
     browser.show_hidden.click()
     assert not browser.tree.entries()
-    assert browser.tree.currentItem() is None or not browser.tree.currentItem().isHidden()
+    assert not browser.tree.currentIndex().isValid()
     assert visible_names(browser) == ["Share", "Users"]
     browser.show_hidden.click()
     assert not browser.tree.entries()
@@ -187,11 +186,96 @@ def test_hidden_selection_does_not_clear_visible_selection_on_fallback(app):
     app.processEvents()
     assert "部分隐藏属性无法读取" in browser.message.text()
     browser.show_hidden.click()
-    browser.tree.setCurrentItem(browser.tree.topLevelItem(0))
+    browser.tree.setCurrentIndex(browser.tree.model().index(0, 0))
     browser.tree.selectAll()
     browser.show_hidden.click()
     assert {e.name for e in browser.tree.entries()} == {"Share", "Users"}
     browser.close()
+
+
+def test_large_listing_only_formats_requested_cells(app, monkeypatch):
+    from easylabssh.files import Entry
+    from easylabssh.ui import files
+    from easylabssh.ui.workers import Workers
+
+    calls = []
+    monkeypatch.setattr(files, "bytes_label", lambda n: calls.append(n) or str(n))
+    items = [Entry(str(i), f"/E:/{i}", False, i, 0) for i in range(20000)]
+    workers = Workers()
+    browser = files.Browser(workers, True)
+    browser.bind(SimpleNamespace(list=lambda remote, path: (path, items)), "/E:/")
+    assert workers.pool.waitForDone(3000)
+    app.processEvents()
+    model = browser.tree.model()
+    assert browser.ready and model.rowCount() == len(items)
+    assert len(calls) < 100
+    assert model.index(19999, 1).data() == "19999"
+    assert model.index(19999, 2).data(files.ROLE) == items[-1]
+    browser.tree.setCurrentIndex(model.index(19999, 2))
+    assert browser.tree.entries() == [items[-1]]
+    browser.bind(None)
+    assert not model.rowCount() and not browser.tree.entries()
+    browser.close()
+
+
+def test_script_picker_selection_follows_visibility_and_resets_on_navigation(app):
+    from PySide6.QtWidgets import QPushButton
+
+    from easylabssh.files import Entry
+    from easylabssh.ui.files import RemoteScriptDialog
+    from easylabssh.ui.workers import Workers
+
+    entries = [Entry("a.py", "/E:/a.py", False, 10, 0, hidden=True),
+               Entry("b.py", "/E:/b.py", False, 11, 0)]
+    workers = Workers()
+    service = SimpleNamespace(list=lambda remote, path: (path, entries))
+    dialog = RemoteScriptDialog(workers, service, "/E:/")
+    browser = dialog.browser
+    choose = next(b for b in dialog.findChildren(QPushButton) if b.text() == "选择")
+    assert workers.pool.waitForDone(3000)
+    app.processEvents()
+    browser.tree.setCurrentIndex(browser.tree.model().index(0, 2))
+    assert choose.isEnabled()
+    browser.show_hidden.click()
+    assert browser.tree.entries() == [entries[1]]
+    browser.refresh.click()
+    assert not choose.isEnabled()
+    assert workers.pool.waitForDone(3000)
+    app.processEvents()
+    assert not choose.isEnabled() and not browser.tree.entries()
+    browser.tree.setCurrentIndex(browser.tree.model().index(0, 0))
+    browser.show_hidden.click()
+    assert not choose.isEnabled()
+    browser.tree.doubleClicked.emit(browser.tree.model().index(0, 1))
+    assert dialog.selected == entries[1].path
+    dialog.close()
+
+
+def test_drop_uses_local_file_urls_for_external_drags(app, tmp_path):
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent
+
+    from easylabssh.files import Entry
+    from easylabssh.ui.files import MIME, FileTree
+
+    tree = FileTree(True, True)
+    target = Entry("实验", "/E:/实验", True, 0, 0)
+    tree.model().replace([target], False)
+    tree.resize(420, 300)
+    tree.show()
+    app.processEvents()
+    pos = tree.visualRect(tree.model().index(0, 0)).center()
+    source = tmp_path / "sample.txt"
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(source))])
+    mime.setData(MIME, b'["D:/other.txt"]')
+    drops = []
+    tree.dropped.connect(lambda paths, folder: drops.append((paths, folder)))
+    event = QDropEvent(QPointF(pos), Qt.DropAction.CopyAction, mime,
+                       Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    tree.dropEvent(event)
+    assert event.isAccepted() and drops == [([source.as_posix()], target.path)]
+    tree.close()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows file attributes")

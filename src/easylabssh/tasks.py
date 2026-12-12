@@ -110,6 +110,21 @@ class TaskService:
             except (OSError, EOFError):
                 pass
 
+    def _invoke(self, runtime, *args):
+        arguments = " ".join(ps_literal(x) for x in (
+            runtime.agent, windows_path(runtime.root), *args,
+        ))
+        return self.session.json(
+            f"& {ps_literal(runtime.python)} -X utf8 {arguments}; exit $LASTEXITCODE",
+            timeout=45,
+        )
+
+    @staticmethod
+    def _result(output):
+        if "error" in output:
+            raise RuntimeError(output["error"])
+        return output["result"]
+
     def _call(self, action, **fields):
         runtime = self.prepare()
         request_id = uuid4().hex
@@ -117,14 +132,8 @@ class TaskService:
         data = json.dumps(dict(fields, action=action), ensure_ascii=False).encode("utf-8")
         with self.session.sftp() as sftp:
             self._publish(sftp, path, data)
-        arguments = " ".join(ps_literal(x) for x in (
-            runtime.agent, windows_path(runtime.root), request_id,
-        ))
         try:
-            output = self.session.json(
-                f"& {ps_literal(runtime.python)} -X utf8 {arguments}; exit $LASTEXITCODE",
-                timeout=45,
-            )
+            output = self._invoke(runtime, request_id)
         except Exception:
             try:
                 with self.session.sftp() as sftp:
@@ -132,9 +141,7 @@ class TaskService:
             except (OSError, EOFError):
                 pass
             raise
-        if "error" in output:
-            raise RuntimeError(output["error"])
-        return output["result"]
+        return self._result(output)
 
     def environments(self):
         runtime = self.prepare()
@@ -155,6 +162,23 @@ class TaskService:
 
     def list(self):
         return self._call("list")
+
+    def poll(self, task_id, offset):
+        # Only fixed-format IDs and byte offsets travel on the command line.
+        # Launch arguments and other user content stay in the request files.
+        if task_id is not None and UUID(task_id).hex != task_id:
+            raise ValueError("任务编号无效。")
+        if type(offset) is not int or not 0 <= offset < 2**63:
+            raise ValueError("日志偏移量无效。")
+        tasks, chunk = self._result(self._invoke(self.prepare(), "poll", task_id or "-", offset))
+        if chunk is None:
+            return tasks, None
+        end, encoded = chunk
+        data = base64.b64decode(encoded, validate=True)
+        if (not task_id or not any(row["id"] == task_id for row in tasks)
+                or len(data) > 128 * 1024 or type(end) is not int or end != offset + len(data)):
+            raise ValueError("服务器返回的任务日志无效。")
+        return tasks, (end, data)
 
     def log(self, task_id, offset):
         if UUID(task_id).hex != task_id:

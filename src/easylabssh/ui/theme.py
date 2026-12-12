@@ -185,14 +185,14 @@ QComboBox QLineEdit { border: none; padding: 0; }
 QComboBox::drop-down { border: none; width: 26px; }
 QComboBox::down-arrow { image: url("$assets/chevron.svg"); width: 14px; height: 14px; }
 QComboBox QAbstractItemView { background: $panel; selection-background-color: $selected; color: $text; }
-QTreeWidget {
+QTreeWidget, QTableView {
     background: $panel; alternate-background-color: $inset; border: 1px solid $edge;
     color: $text; border-radius: 7px; outline: none;
 }
-QTreeWidget::item { padding: 5px 4px; }
-QTreeWidget::item:hover { background: $hover; }
-QTreeWidget::item:selected { background: $selected; color: $text; }
-QTreeWidget:focus { border-color: $meter; }
+QTreeWidget::item, QTableView::item { padding: 5px 4px; }
+QTreeWidget::item:hover, QTableView::item:hover { background: $hover; }
+QTreeWidget::item:selected, QTableView::item:selected { background: $selected; color: $text; }
+QTreeWidget:focus, QTableView:focus { border-color: $meter; }
 /* Leave the tree's rounded frame visible behind the outer header sections. */
 QHeaderView { background: transparent; }
 QHeaderView::section {

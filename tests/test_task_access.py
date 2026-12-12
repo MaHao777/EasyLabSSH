@@ -5,12 +5,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 
 from easylabssh.remote import task_state
-from easylabssh.tasks import TaskService
+from easylabssh.tasks import Runtime, TaskService
 
 
 SOURCE = "192.0.2.10"
@@ -136,6 +137,84 @@ def job(root, store, status, created, *, finished=None, owner=None):
     task_state.write_json(directory / "state.json", state)
     (directory / "output.log").touch()
     return directory
+
+
+def test_poll_includes_only_visible_log_in_one_scan(agent, tmp_path, monkeypatch):
+    now = time.time()
+    own = job(tmp_path, "ip-jobs", "succeeded", now, finished=now, owner=SOURCE)
+    other = job(tmp_path, "ip-jobs", "succeeded", now, finished=now, owner=OTHER_SOURCE)
+    old = job(tmp_path, "ip-jobs", "failed", now - WEEK - 1, finished=now - WEEK - 1, owner=SOURCE)
+    data = b"01" + bytes(range(256)) * 513
+    (own / "output.log").write_bytes(data)
+    read = Mock(wraps=agent.read_log)
+    monkeypatch.setattr(agent, "read_log", read)
+
+    def poll(task_id, offset=0):
+        return agent.dispatch(tmp_path, "", {"action": "poll", "id": task_id, "offset": offset,
+                                             "source_ip": OTHER_SOURCE})
+
+    for hidden in (None, other.name, old.name, uuid4().hex):
+        rows, chunk = poll(hidden)
+        assert [row["id"] for row in rows] == [own.name]
+        assert chunk is None
+    read.assert_not_called()
+    assert not old.exists()
+    _, (offset, encoded) = poll(own.name, 2)
+    assert offset == 2 + 128 * 1024
+    assert base64.b64decode(encoded) == data[2:offset]
+    _, (end, encoded) = poll(own.name, offset)
+    assert end == len(data) and base64.b64decode(encoded) == data[offset:]
+    with pytest.raises(ValueError):
+        poll("../escape")
+    with pytest.raises(ValueError):
+        poll(own.name, -1)
+    monkeypatch.delenv("SSH_CONNECTION")
+    with pytest.raises(PermissionError):
+        poll(own.name)
+
+
+def test_poll_cannot_redirect_to_another_job_via_state_id(agent, tmp_path, monkeypatch):
+    now = time.time()
+    forged = job(tmp_path, "ip-jobs", "succeeded", now, finished=now, owner=SOURCE)
+    other = job(tmp_path, "ip-jobs", "succeeded", now, finished=now, owner=OTHER_SOURCE)
+    state = task_state.read_json(forged / "state.json")
+    task_state.write_json(forged / "state.json", dict(state, id=other.name))
+    monkeypatch.setattr(agent, "read_log", lambda *_: pytest.fail("read an unauthorized log"))
+    rows, chunk = agent.dispatch(tmp_path, "", {"action": "poll", "id": other.name, "offset": 0})
+    assert not rows and chunk is None
+
+
+def test_poll_uses_one_command_after_agent_verification_and_no_request_file():
+    session = Mock()
+    service = TaskService(session)
+    service.runtime = Runtime(r"C:\Python\python.exe", "", "C:\\", "/C:/O'Brien", r"C:\agent.py")
+    task_id = uuid4().hex
+    session.json.return_value = {"result": [[{"id": task_id}], [5, "YWJj"]]}
+    assert service.poll(task_id, 2) == ([{"id": task_id}], (5, b"abc"))
+    session.json.assert_called_once()
+    session.sftp.assert_not_called()
+    command = session.json.call_args.args[0]
+    assert task_id in command and "O''Brien" in command and "poll" in command
+    with pytest.raises(ValueError):
+        service.poll("not-a-task", 0)
+    with pytest.raises(ValueError):
+        service.poll(task_id, -1)
+    session.json.assert_called_once()
+
+
+@pytest.mark.parametrize("case", ["foreign", "bad_offset", "too_large", "bad_base64"])
+def test_poll_rejects_malformed_log_responses(case):
+    session = Mock()
+    service = TaskService(session)
+    service.runtime = Runtime(r"C:\Python\python.exe", "", "C:\\", "/C:/a", r"C:\agent.py")
+    task_id = uuid4().hex
+    data = b"a" * (128 * 1024 + 1 if case == "too_large" else 1)
+    blob = "!" if case == "bad_base64" else base64.b64encode(data).decode()
+    end = len(data) + (1 if case == "bad_offset" else 0)
+    rows = [] if case == "foreign" else [{"id": task_id}]
+    session.json.return_value = {"result": [rows, [end, blob]]}
+    with pytest.raises(ValueError):
+        service.poll(task_id, 0)
 
 
 def test_list_expires_finished_jobs_by_finish_time_and_hides_legacy_jobs(agent, tmp_path, monkeypatch):

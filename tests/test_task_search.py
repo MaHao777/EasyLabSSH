@@ -38,6 +38,37 @@ def finish_poll(page, tasks, log=None):
     done((tasks, log))
 
 
+def test_active_log_uses_one_poll_and_reuses_unchanged_rows(page):
+    rows = [task("first")]
+    page.service = Mock()
+    page.service.poll.return_value = (rows, (4, b"one\n"))
+    page.update_rows(rows)
+    item = page.table.topLevelItem(0)
+    page.table.setCurrentItem(item)
+    query, done, _ = page.workers.run.call_args.args
+    done(query())
+    page.service.poll.assert_called_once_with("first", 0)
+    assert not page.service.list.called and not page.service.log.called
+    assert page.table.topLevelItem(0) is item and page.offset == 4
+    assert page.timer.interval() <= 1250
+    page.poll()
+    finish_poll(page, [task("first", status="succeeded")])
+    assert page.timer.interval() == 2500
+
+
+def test_terminal_tab_skips_background_polls(page):
+    page.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    page.tabs.setCurrentWidget(page.terminal)
+    page.show()
+    QApplication.processEvents()
+    page.workers.reset_mock()
+    page.busy = False
+    page.tick()
+    page.workers.run.assert_not_called()
+    page.tabs.setCurrentIndex(0)
+    assert page.workers.run.called
+
+
 def test_search_matches_words_locally_in_running_python_fields(page):
     job = task("a1b2c3", script=r"D:\Models\Train.py", interpreter=r"D:\Venv\python.exe",
                args=["--dataset", "测试集 A"], pid=8426)

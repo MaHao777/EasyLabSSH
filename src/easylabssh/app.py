@@ -256,8 +256,7 @@ class MainWindow(QMainWindow):
             self.tasks.bind(session)
             self.monitor.bind(session)
             if self.stack.currentWidget() is self.tasks:
-                self.tasks.poll()
-                self.tasks.load_environments()
+                self.tasks.refresh_visible_tasks()
             self.statusBar().showMessage("SSH 已连接")
             try:
                 entries = [row for row in self.profiles if row is not profile]
