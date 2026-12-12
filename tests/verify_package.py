@@ -92,4 +92,4 @@ def verify(archive):
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1] if len(sys.argv) > 1 else "dist/EasyLabSSH-1.0.0-windows-x64.zip"))
+    verify(Path(sys.argv[1] if len(sys.argv) > 1 else "dist/EasyLabSSH-1.0.1-windows-x64.zip"))

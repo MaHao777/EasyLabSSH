@@ -4,7 +4,7 @@ EasyLabSSH 是一款**用于远程管理 Windows 服务器和工作站的桌面 
 
 例如，你可以在笔记本上把项目传到工作站，选好 Python 环境，启动一次模型训练、批量数据处理或报表生成任务。**关掉客户端后，后台任务仍在远端运行。** 下次连接时，你可以接着看日志，再把结果下载到本机。
 
-[下载 v1.0.0 · Windows x64 便携版](https://github.com/MaHao777/EasyLabSSH/releases/download/v1.0.0/EasyLabSSH-1.0.0-windows-x64.zip) · [查看所有版本](https://github.com/MaHao777/EasyLabSSH/releases)
+[下载 v1.0.1 · Windows x64 便携版](https://github.com/MaHao777/EasyLabSSH/releases/download/v1.0.1/EasyLabSSH-1.0.1-windows-x64.zip) · [查看所有版本](https://github.com/MaHao777/EasyLabSSH/releases)
 
 ![EasyLabSSH 后台任务页面，左侧选择环境和脚本，右侧查看任务记录及实时日志。图中为示例数据。](docs/images/tasks.png)
 
@@ -17,11 +17,11 @@ EasyLabSSH 是一款**用于远程管理 Windows 服务器和工作站的桌面 
 | Python 后台任务 | 远端登录账户可以运行 Python 3.8 或更高版本。请确保 SSH 会话能找到 `python.exe` 或可用的 Conda 安装。 |
 | 可选功能 | 创建环境需要远端安装 Conda。查看 NVIDIA GPU 指标需要远端能运行 `nvidia-smi`。 |
 
-v1.0.0 仅支持 Windows 到 Windows 的连接。远程路径使用盘符，例如 `D:\Projects`。
+EasyLabSSH 仅支持 Windows 到 Windows 的连接。远程路径使用盘符，例如 `D:\Projects`。
 
 ## 第一次连接
 
-1. 完整解压 `EasyLabSSH-1.0.0-windows-x64.zip`，保留 `_internal` 目录与 `EasyLabSSH.exe` 的相对位置，双击程序。
+1. 完整解压 `EasyLabSSH-1.0.1-windows-x64.zip`，保留 `_internal` 目录与 `EasyLabSSH.exe` 的相对位置，双击程序。
 2. 点击 **连接服务器**，填写远端账户、主机名或 IP 地址、密码。
 3. 首次连接遇到主机指纹提示时，通过管理员或其他可信渠道核对指纹，确认一致后再信任。
 4. 打开 **服务器状态** 查看 CPU、内存、固定磁盘和 GPU 负载。打开 **文件管理**，左侧是本机，右侧从远端账户的主目录开始浏览。
